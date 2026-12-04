@@ -199,8 +199,19 @@ harness in `work/qemu/` — PORT_LOG.md uses the absolute paths). Keep extracted
 |---|---|
 | `get_hdr.py` / `fetch_part.py` | `payload.bin` header + one partition via range workers |
 | `fetchvb.sh`, `fetchdtbo_all.sh` | same for `vendor_boot` / `dtbo` (needed in step 2) |
+| `timerroot-port/pixel/fetch_boot.py` | Pixel: `boot.img` + `kernel_16k` + `vendor_boot.img` + `init_boot.img` + `dtbo.img` out of the factory zip by HTTP range |
 | `timerroot-port/xiaomi/fetch_xi.py` | Xiaomi/Redmi/POCO: all three partitions in one pass from a HyperOS **full** OTA, plus a per-device `manifest.json` with hashes |
 | `timerroot-port/xiaomi/{summarize,verify_payloads}.py` | index the fetched banners and prove which devices share a byte-identical `Image` |
+
+Google's image page only emits the `dl.google.com` URLs after the download
+terms are accepted, so a plain `requests.get` sees a consent page. Send the
+acknowledgement cookie with the request (or open the page once in a browser
+and reuse its cookie jar); factory ZIPs otherwise serve `Range` normally.
+Pixel images are ~10-15 GB but the inner `image-*.zip` is **stored**, so
+`boot.img` and friends come out of a few dozen ranged reads. Always pull
+`vendor_boot.img` in the same pass — the vendor command line
+(`android_arch_task_struct_size=`, `slub_min_order=`) lives in it and changes
+`task_alloc_bytes` and `slab_order`.
 
 Xiaomi ships one GKI payload across a generation, so a new device often lands
 on a profile that already exists: of the 32 Xiaomi/Redmi/POCO images in
@@ -388,8 +399,19 @@ Start from BTF `sizeof(task_struct)`, then check
 `android_arch_task_struct_size` from the command line, capped at `0x400`
 (6.12/6.6) or `0x500` (6.18). Whether the parameter is **set** is a
 firmware fact — grep the vendor `dtb`/bootconfig in `vendor_boot.img`/
-`dtbo.img`. Known outcomes: 6.6/6.1 images don't set it; 6.12 sets 512–1024;
-Pixel 11 sets 784; 6.18 sets 1024.
+`dtbo.img`. Known outcomes: many 6.6/6.1 images do not set it (Xiaomi's
+`klimt`/`chagall` 6.6 pair, the Samsung 6.1 kernels), but Xiaomi `haotian`
+6.6.118 does (512); 6.12 sets 512–1024; every late-2026 Pixel family (6.1
+and 6.12) sets 784; 6.18 sets 1024. Read the value, do not infer it from the
+version.
+
+`scan_task_allocs()` matches the conf value, the conf value `+ 0x310`, and
+`0x1640` (blazer's padded `task_struct`). The Pixel confs follow two
+conventions and both are correct: the 6.12 profiles carry
+`sizeof(task_struct) + 0x310 = 0x1750`, the 6.1 profiles carry the factory
+`0x12c0` (QEMU, which sets no vendor parameter, matches that one). Copy the
+convention of the nearest conf in the same family instead of inventing a
+value.
 
 ### Sanity cross-checks
 

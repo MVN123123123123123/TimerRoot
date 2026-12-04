@@ -27,6 +27,55 @@ adb shell getconf PAGESIZE
 
 ## Google
 
+### Pixel 6a through Pixel 10a — 6.1.172 (4K and 16K, December 2026)
+
+Build `CP4A.261205.008.B2` (security patch 2026-12-05). One identical 4K
+kernel binary (Image sha256 `3e6c9d95468aa60f…`) ships on fourteen of the
+fifteen 6.1 GKI devices in the December release; `stallion` carries a
+separate `.B4` build with its own profiles (below the table). Every device's
+`Image` was downloaded from the factory zip and compared byte for byte.
+
+Profiles:
+
+- 4K pages: `conf/6.1.172-android14-11-g685790ab5382-ab16614533.conf`
+- 16K pages: `conf/6.1.172-android14-11-g685790ab5382-ab16614533-16k.conf`
+
+| Device | Codename | Factory build | Security patch | Status |
+|---|---|---|---|---|
+| Pixel 6a | `bluejay` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 7 | `panther` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 7 Pro | `cheetah` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 7a | `lynx` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 8 | `shiba` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 8 Pro | `husky` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 8a | `akita` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 9 | `tokay` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 9 Pro | `caiman` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 9 Pro XL | `komodo` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 9a | `tegu` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 9 Pro Fold | `comet` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel Fold | `felix` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel Tablet | `tangorpro` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+
+`verified in QEMU` above means both page sizes were booted and the F7-F11
+gates run against the factory `Image`. The hardware rows in the 6.1.162
+section still refer to the October build; the December kernel is a different
+port and has not been flashed.
+
+**Pixel 10a (`stallion`) is a separate kernel** — build
+`CP4A.261205.008.B4` ships `6.1.172-android14-11-g7275f8d02a81-ab16585500`,
+not the shared build:
+
+- 4K pages: `conf/6.1.172-android14-11-g7275f8d02a81-ab16585500.conf`
+- 16K pages: `conf/6.1.172-android14-11-g7275f8d02a81-ab16585500-16k.conf`
+
+| Device | Codename | Factory build | Security patch | Status |
+|---|---|---|---|---|
+| Pixel 10a | `stallion` | `CP4A.261205.008.B4` | 2026-12-05 | verified in QEMU |
+
+The November 6.1.172 section that follows covers the previous monthly; a
+device still on `CP4A.261105.040.A1` needs those profiles instead.
+
 ### Pixel 6a through Pixel 10a — 6.1.172 (4K and 16K, November 2026)
 
 Build `CP4A.261105.040.A1` (security patch 2026-11-05). One identical kernel
@@ -66,8 +115,9 @@ the exploit's task-alloc scan must accept the +0x310 size the firmware asks
 for (see `PORT_LOG.md`, 6.1.172 F4 / device gate). The `tested` rows below
 were the October build, whose kernel (6.1.162) is a different port.
 
-The Pixel 6 and 6 Pro received no November build — the October
-`CP3A.261005.002.A1` in the 6.1.162 section is their final factory image.
+The Pixel 6 and 6 Pro received no November build; their December listing
+(`CP3A.261005.002.A2`) ships the same October kernel, so the
+`CP3A.261005.002.A1` profile in the 6.1.162 section still matches them.
 
 ### Pixel 6 through Pixel 10a — 6.1.162 (4K and 16K)
 
@@ -109,11 +159,37 @@ Build `CP3A.261005.005` (security patch 2026-10-05).
 | Pixel 10 Pro XL | `mustang` | `CP3A.261005.005` | 2026-10-05 | verified in QEMU |
 | Pixel 10 Pro Fold | `rango` | `CP3A.261005.005` | 2026-10-05 | verified in QEMU |
 
-### Pixel 10 Series — 6.12.81 (4K and 16K)
+### Pixel 10 Series — 6.12.81 (4K and 16K, December 2026)
+
+Build `CP4A.261205.008.B3` (security patch 2026-12-05). The December release
+rebuilds the 6.12.81 kernel that every device in the series runs:
+`6.12.81-android16-6-ge0dafbce8d5c-ab16588451`. All four factory `Image`s are
+byte-identical (sha256 `5c77a4689aabaf62…`), and so are the three `kernel_16k`
+payloads (`2f91ae28b4c35d52…`).
+
+Profiles:
+
+- 4K pages: `conf/6.12.81-android16-6-ge0dafbce8d5c-ab16588451-4k.conf`
+- 16K pages: `conf/6.12.81-android16-6-ge0dafbce8d5c-ab16588451-16k.conf`
+
+| Device | Codename | Factory build | Security patch | Status |
+|---|---|---|---|---|
+| Pixel 10 | `frankel` | `CP4A.261205.008.B3` | 2026-12-05 | verified in QEMU |
+| Pixel 10 Pro | `blazer` | `CP4A.261205.008.B3` | 2026-12-05 | verified in QEMU |
+| Pixel 10 Pro XL | `mustang` | `CP4A.261205.008.B3` | 2026-12-05 | verified in QEMU |
+| Pixel 10 Pro Fold | `rango` | `CP4A.261205.008.B3` | 2026-12-05 | verified in QEMU |
+
+`rango` is the only device of the four whose factory zip ships no
+`kernel_16k`, so the 16K profile covers `frankel`/`blazer`/`mustang`. The
+November profiles (`…-g4a1a020d156e-ab16388316`) stay for devices still on
+`CP4A.261105.040.A1`. This build has not been flashed; F12/F13 still need a
+device.
+
+### Pixel 10 Series — 6.12.81 (4K and 16K, November 2026)
 
 Build `CP4A.261105.040.A1` (November 2026 security update). The Pixel 10 Pro
-(`blazer`) now runs a 6.12 kernel instead of the 6.6.127 one in the section
-above.
+(`blazer`) moved to a 6.12 kernel with this release, off the 6.6.127 one in
+the section above.
 
 Profiles:
 
@@ -132,6 +208,35 @@ Profiles:
 images were fetched and their boot kernels compared: both the `mustang` and
 the `rango` kernel are byte-identical to the `blazer` one (Image sha256
 `e0c7240d40436d94…`), so the QEMU-verified `blazer` profile covers them.
+
+### Pixel 11 series — 6.12.81 (4K and 16K, December 2026)
+
+Build `CP4A.261205.008.B2` (security patch 2026-12-05). The series runs
+`6.12.81-android16-6-gda51e9e59a3c-ab16583845`; both the `boot.img` 4K kernel
+and the standalone `kernel_16k` are byte-identical across
+`cubs`/`grizzly`/`kodiak`/`yogi` (4K Image sha256 `5233770fb27c5096…`).
+
+Profiles:
+
+- 4K pages: `conf/6.12.81-android16-6-gda51e9e59a3c-ab16583845-4k.conf`
+- 16K pages: `conf/6.12.81-android16-6-gda51e9e59a3c-ab16583845-16k.conf`
+
+The 16K payload's release string drops the `-4k` suffix, so the two profiles
+differ in `release` as well as `page_size`.
+
+| Device | Codename | Factory build | Security patch | Status |
+|---|---|---|---|---|
+| Pixel 11 | `cubs` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 11 Pro | `grizzly` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 11 Pro XL | `kodiak` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| Pixel 11 Pro Fold | `yogi` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+
+`verified in QEMU` here means F7-F11 passed against both factory payloads
+(4K and 16K); F12/F13 still need a device. The 4K profile declares the
+order-1 slab geometry (as the November profile does) because no hardware
+reading exists for this build yet; the exploit detects the real order at
+runtime and logs a mismatch, so it cannot hard-fail. This build has not been
+flashed.
 
 ### Pixel 11 series — 6.12.81 (4K and 16K, November 2026)
 
@@ -406,11 +511,12 @@ not publish the value for that build; read the real value on a device with
   drops the `-4k` suffix, so the two profiles differ in their `release` keys as
   well as in `page_size`. Both pass F7–F11 in QEMU against the unmodified
   factory image.
-- The Pixel 10 Pro XL (`mustang`) shares this signed build (`android-info.txt`
-  accepts `board=rango|deepspace|frankel|blazer|mustang`) but its own factory
-  image was not fetched, so the kernel payload was not compared. The 6.6.127
-  rows above were only called byte-identical after all four images were
-  unpacked; this build has not had that check.
+- The Pixel 10 Pro XL (`mustang`) shares the November build with `blazer`
+  (`android-info.txt` accepts `board=rango|deepspace|frankel|blazer|mustang`).
+  The **December** factory images for all four devices were fetched and their
+  kernels compared: `frankel`, `mustang` and `rango` are byte-identical to
+  `blazer` (Image sha256 `5c77a4689aabaf62…`), so the December profile covers
+  the series with that check done. The November build has not had it.
 - The Pixel 11 series carries one byte-identical payload per page size on all
   four devices. October (6.12.69) covers only the 4K kernel (SHA-256
   `4417511834260f72c1b6a5bb9b9f809dfb6734b20fd7e8aa156c3c1f91f0f97b`).
@@ -419,10 +525,21 @@ not publish the value for that build; read the real value on a device with
   `1b9514dd3e43a4a2d86f07787dc6334cea41d3918467316a62ab5e3596f4e4c3` and the
   16K Image is
   `5687a0ba8af2b632a97f315d113a8cd62f2674567d2f5c8b07d0337f03cca1a5`, each
-  identical across the four factory images. The 16K banner drops `-4k`, so
-  page size selects between the two profiles. `task_alloc_bytes` stays
-  `0x1750` on both: the vendor extension
-  `android_arch_task_struct_size=784` is added to `sizeof(task_struct)`.
+  identical across the four factory images. The December build
+  (`5233770fb27c5096…` / `684062cfe6b2c999…`) is likewise identical across the
+  four, for both page sizes. The 16K banner drops `-4k`, so page size selects
+  between the two profiles. `task_alloc_bytes` is `0x1750` on every 6.12.81
+  one (`sizeof(task_struct) 0x1440` + the 784-byte vendor extension), and the
+  6.1.172 profiles keep the factory `sizeof(task_struct) 0x12c0` because the
+  task scanner accepts the `+ 0x310` the firmware adds.
+- December 2026 is the first Pixel monthly recorded here where the 6.1 family
+  splits: the Pixel 10a (`stallion`, build `.B4`) ships
+  `6.1.172-android14-11-g7275f8d02a81-ab16585500` instead of the shared
+  `…-g685790ab5382-ab16614533`. Both the 6.1.162 and the November 6.1.172
+  releases used one binary for the whole family; December gives `stallion` its
+  own build, so it has its own 4K and 16K profiles. The two payloads have the
+  same layout (only four kallsyms variables differ), but the banner does not
+  match, so the app picks the right one from `uname -r`.
 
 ### Samsung
 

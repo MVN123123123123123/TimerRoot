@@ -105,7 +105,7 @@ adb shell getprop ro.build.fingerprint ro.product.device ro.build.id
 adb shell getconf PAGESIZE
 ```
 
-Two traps:
+Three traps:
 
 - **Near-miss banners are different ports.** A different `ab` suffix, `-11-`
   versus `-8-`, or a different vendor build means different addresses even on
@@ -113,6 +113,14 @@ Two traps:
   model can also differ in a single address. Always derive per build.
 - **A 16K page size is a second profile.** Some builds ship both a 4K and a
   16K kernel under the same release string; those are selected by page size.
+- **A monthly can split a family, or rebuild it without moving a constant.**
+  Hash the raw `Image` of *every* device in the family before reusing last
+  month's profile: December 2026 was the first Pixel month where the 6.1 GKI
+  family shipped two builds (`stallion` moved to its own kernel while the
+  other fourteen kept the shared one), and both December 6.12.81 builds kept
+  their November `timer_site`/`copy_process_low21`/`selinux_state` while
+  changing the banner — a new conf is still required, but the derivation is a
+  diff against the nearest existing one.
 
 **Check that the bug is still there.** Disassemble `begin_new_exec()` in the
 new `vmlinux` and look at the call order:
@@ -243,8 +251,14 @@ Log the hashes, symbol count and the three slabinfo lines.
 ### Where the factory artifacts come from
 
 - **Pixel** — the factory zip on `developers.google.com/android/images`. The
-  inner `image-*.zip` is stored uncompressed, so `boot.img` and friends are
-  readable with HTTP ranges (`timerroot-port/pixel/fetch_boot.py`).
+  page only publishes the `dl.google.com` links after the download terms are
+  acknowledged, so send the acknowledgement cookie (`devsite_wall_acks`) with
+  the request; without it the page returns the consent HTML instead of the
+  build list. The inner `image-*.zip` is stored uncompressed, so `boot.img`
+  and friends are readable with HTTP ranges
+  (`timerroot-port/pixel/fetch_boot.py`). Fetch `vendor_boot.img` in the same
+  pass — its command line carries `android_arch_task_struct_size=` and any
+  `slub_min_order=`.
 - **Xiaomi / Redmi / POCO** — the HyperOS **full** OTA
   (`<codename>-ota_full-<build>-*.zip` on `bigota.d.miui.com`). Only the full
   OTA carries a `payload.bin`; recovery incrementals do not.
@@ -322,6 +336,23 @@ Start with `sizeof(task_struct)` from BTF. On 6.6+ a firmware parameter
 — look in the vendor `dtb` / bootconfig of `vendor_boot.img` / `dtbo.img`.
 Known settings range from none to 512, 784 and 1024 bytes. Store the final
 value in `task_alloc_bytes`.
+
+Which value to record depends on what `scan_task_allocs()` will compare against
+on the platform the conf is for. The scan matches the conf value, the conf
+value `+ 0x310`, and blazer's padded `0x1640`, so both conventions work; what
+must not happen is a *third* value with no arithmetic behind it. That is
+exactly the failure mode that made the first 2026-11-16 lynx device runs die
+at `cred leak failed` with `task_recs=0`: the conf carried `0x12c0` and the
+scan had no `+ 0x310` arm yet.
+
+In practice the tree follows the nearest conf in the family:
+
+- the 6.12 Pixels write `sizeof(task_struct) + extension` (`0x1750` for the
+  784-byte extension; other builds carry 512 bytes → `0x1640`, 1024 →
+  `0x1840`, or none → `0x1440`),
+- the 6.1 Pixels keep the factory `sizeof(task_struct)` (`0x12c0`) and let
+  the scan's `+ 0x310` arm cover the phone's `android_arch_task_struct_size=784`.
+  A bare QEMU boot sets no such parameter and matches `0x12c0` directly.
 
 ### 2.5 `selinux_blob_off` — the one that is not a lookup
 
