@@ -121,6 +121,14 @@ Three traps:
   their November `timer_site`/`copy_process_low21`/`selinux_state` while
   changing the banner — a new conf is still required, but the derivation is a
   diff against the nearest existing one.
+- **A `boot.img` hash is not kernel identity.** An OTA can change the build
+  number, the AVB signature and the `vendor_boot` ramdisk/dtb while shipping
+  the *same* `Image`. `onyx` `OS3.0.303.0.WOLMIXM` → `OS3.0.304.0.WOLMIXM`
+  differs in 542 bytes, all in one run inside the `boot.img` vbmeta/AVB
+  section, plus a two-byte `vendor_boot` header length; the `Image` and BTF
+  are identical. The kernel is the port decision, the file hash is not.
+  Compare the decompressed `Image`, then still re-run the CVE checks and the
+  gates on *that* Image rather than citing the previous build's run.
 
 **Check that the bug is still there.** Disassemble `begin_new_exec()` in the
 new `vmlinux` and look at the call order:

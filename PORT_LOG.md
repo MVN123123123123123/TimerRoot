@@ -2878,27 +2878,59 @@ QEMU 6.6.118 gates re-run after the change: `slabinfo`, `F7_target`,
 `F8_ids`, `F9_probe`, `F10_leak` and `F11_verify`
 (`resuid=0/0/2000`, `ROOT_SHELL_OK`) all pass on the factory Image.
 
-## Redmi Turbo 4 Pro / POCO F7 (`onyx`) — two builds, no new conf
+## Redmi Turbo 4 Pro / POCO F7 (`onyx`) — three builds, no new conf
 
-This is a device-identity check, not a new port. Both factory builds ship a
-decompressed `Image` that is byte-identical to one already profiled above;
-no constants were derived from an onyx device and no gate was re-run there.
-The F1–F11 results belong to the payloads named here, which the QEMU runs
-booted as byte-identical Images.
+This is a device-identity check, not a new port. All three factory builds ship
+a decompressed `Image` that is byte-identical to one already profiled above, so
+no constants were derived from an onyx device. The F1–F11 results belong to the
+payloads named here; the 304 image was additionally booted in QEMU (see F7–F11
+below) rather than cited from the `kunzite` run.
 
 | build | Image SHA-256 | identical payload | conf | vendor task size |
 |---|---|---|---|---|
 | `OS3.0.303.0.WOLMIXM` | `81181e8321e655acbce601faff94ab1610f9b825869a56a1c0e5bfcf9db1126c` | `kunzite` | `conf/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | absent → `task_alloc_bytes 0x12c0` |
+| `OS3.0.304.0.WOLMIXM` | `81181e8321e655acbce601faff94ab1610f9b825869a56a1c0e5bfcf9db1126c` | `kunzite` | `conf/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | absent → `task_alloc_bytes 0x12c0` |
 | `OS4.0.4.0.XOLCNXM` | `1073400e04a4cf94871b40a230b42af0078ff3f07aa6a52bff0469f0c127195b` | `dada` OS4 | `conf/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` | `512` → `task_alloc_bytes 0x14c0` |
 
-Both are `6.6.118-…-4k`. The vendor-size check is the point of this entry:
-the two onyx builds share a kernel series but not the
-`android_arch_task_struct_size=` parameter, so a match by banner alone would
-pick a conf with the wrong `task_alloc_bytes`. Neither conf pins
-`device_model`; both select on release only. The `kunzite` payload's evidence
-is in [the 6.6.118 section](#66118--xiaomi-15-redmi-note-15--17) and the
-`dada` OS4 payload's in [its section](#xiaomi-15-dada--24129pn74c-hyperos-40-global--os40011xocmixm-66118-android15-8-g0908354dac1b-ab16143355-4k).
+All are `6.6.118-…-4k`. The vendor-size check is the point of this entry:
+the onyx builds share a kernel series but not the
+`android_arch_task_struct_size=` parameter (OS3 has none, OS4 sets 512), so a
+match by banner alone would pick a conf with the wrong `task_alloc_bytes`.
+Neither conf pins `device_model`; both select on release only. The `kunzite`
+payload's evidence is in [the 6.6.118 section](#66118--xiaomi-15-redmi-note-15--17)
+and the `dada` OS4 payload's in [its section](#xiaomi-15-dada--24129pn74c-hyperos-40-global--os40011xocmixm-66118-android15-8-g0908354dac1b-ab16143355-4k).
 F12–F16 remain pending for onyx hardware.
+
+- **F1** `OS3.0.304.0.WOLMIXM` (the full OTA, build ID
+  `BP2A.250605.031.A3`): banner
+  `6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k`, 4K pages,
+  `CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y`. `begin_new_exec()` keeps
+  `posix_cpu_timers_exit` at `0xffffffc0803d525c` before `exit_itimers` at
+  `0xffffffc0803d526c` — the bug is present.
+- **F2** boot.img `03225cf4…e9b2d` → `Image` `81181e83…9db1126c` (36 801 024 B),
+  byte-identical to `kunzite`/`mist` and to the 303 build. BTF carved at
+  `0x17174d4`, 6 118 029 B (`819543b2…66b379b`, also identical); 110 104
+  symbols. `vendor_boot` `b69839d9…03c818` and `dtbo` `93f81d61…3c792a99`
+  carry no `android_arch_task_struct_size=` (bootconfig identical to 303).
+- **F3/F4/F5** re-derived rather than copied: `timer_site
+  0xffffffc080195d48` (from `bl kmem_cache_alloc` at `…5d44`),
+  `copy_process_low21 0xab93c` (`bl kmem_cache_alloc_node` at `…b938`),
+  `cred` `0xb8`/`0xc0`, `k_itimer` `0x108` with `it` at `0x78`,
+  `task_struct` `0x12c0` with `cred` at `0x820`, and the six symbols
+  `selinux_state 0xffffffc08236a2e0`, `panic_on_warn 0xffffffc08211ae0c`,
+  `root_user 0xffffffc08213f1e0`, `init_user_ns 0xffffffc08213ef50`,
+  `init_ucounts 0xffffffc082140cb0`, `init_groups 0xffffffc082140740`.
+  `selinux_blob_off 0x0` (LSM registry `capability,selinux,bpf,integrity`;
+  landlock contributes no cred blob). `scripts/derive_conf.py` output is
+  field-for-field equal to the bundled `kunzite` conf.
+- **F6** `validate_conf.py` 0 errors.
+- **F7–F11** re-run with the 304 `Image` in QEMU (`mass.py --image`), not
+  cited from the kunzite run: `slabinfo` PASS, `F7_target` PASS, `F8_ids`
+  PASS (a=275 f=273 n=1029), `F9_probe` PASS (recs=4096 kept=4096),
+  `F10_leak` PASS (made=512 votes=512), `F11_verify` PASS
+  (`resuid=0/0/2000`, `ROOT_SHELL_OK`).
+- The 304 `boot.img` differs from 303 only inside the AVB signature block
+  (542 bytes at `0x231e100`); kernel, ramdisk and cmdline are identical.
 
 ## OnePlus 13 (CPH2653), OxygenOS/ColorOS 17.0.0.102 (EX01) — `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k`
 
