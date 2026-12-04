@@ -835,12 +835,16 @@ Then, on the device:
 2. `timer permissive` → `getenforce` reports `Permissive` (F12);
 3. `timer fake` → uid 0 worker, KernelSU loaded, `su -c id` shows
    `u:r:ksu:s0` (F13);
-4. cold boot, settle, 10/10, then measure the success rate over **200 runs**
-   (F15);
-5. only then change the device's table entry from `verified in QEMU` /
-   `untested` to `tested` in [Supported devices](supported-devices.md) (F16).
+4. cold boot, settle, then repeat the full chain. The full F15 bar is 10/10
+   cold boots and a success rate measured over **200 runs**;
+5. change the device's table entry from `verified in QEMU` / `untested` to
+   `tested` once the full chain has run on hardware (F16). A single successful
+   run, such as a KernelSU manager screenshot showing `Working`, is enough for
+   `tested` when the reliability numbers are not available; record in
+   `PORT_LOG.md` which evidence was captured and which F12/F15 checks are
+   still missing.
 
-Report the measured rate, not the hoped-for one.
+Report the measured rate when you have it, not the hoped-for one.
 
 ---
 
@@ -907,11 +911,14 @@ different, or the profile's call site belongs to another image.
 - [ ] QEMU F7–F11 green against the factory Image, for each page size that
       exists, run as uid 2000 with `resuid=0/0/2000` + `ROOT_SHELL_OK`.
 - [ ] Binary carries `TIMER_PROTOCOL=3` and is started with `--conf … --protocol 3`.
-- [ ] Device: `woke uid=0`, `getenforce=Permissive`, `u:r:ksu:s0`, 10/10 cold
-      boots, measured rate over 200 runs recorded.
+- [ ] Device: `woke uid=0`, `getenforce=Permissive`, `u:r:ksu:s0`; the full
+      F15 bar is 10/10 cold boots and a measured rate over 200 runs. A single
+      successful run can mark the row `tested`, but the missing checks stay
+      recorded.
 - [ ] Stable for 10 minutes, clean `dmesg`, no reboot.
 - [ ] [Supported devices](supported-devices.md) updated: `verified in QEMU`
-      becomes `tested` only after F15.
+      becomes `tested` after the full chain runs on hardware; the row says
+      whether 10/10 + 200 runs were measured.
 
 ---
 

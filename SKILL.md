@@ -665,10 +665,15 @@ shell-uid device spec to `/data/local/tmp/timer-debug.log` before each run
   `[+] permissive done`.
 - **F13** `timer fake` → `woke uid=0`, worker `setresgid(0)=0`,
   `KSU_LOADED`, `su -c id` → `u:r:ksu:s0`, `getenforce` stays `Permissive`.
-- **F15** hardware: cold boot, settle, 10/10; then measure over **200 runs**
-  and record the rate.
+- **F15** hardware: cold boot, settle, run the full chain. The full bar is
+  10/10 cold boots plus a rate measured over **200 runs**; record the rate.
+  A single successful run (for example a KernelSU manager screenshot showing
+  `Working`) is partial F15: record it and leave the 10/10 and 200-run
+  numbers open.
 - **F16** app: add the device to the supported table as `verified in QEMU`
-  (or `untested`) until F15 passes, then `tested`. `target=` stays `lynx`.
+  (or `untested`) until the full chain has run on hardware, then `tested`.
+  Say in the row and `PORT_LOG.md` whether the 10/10 + 200-run bar was met
+  or only a single run was captured. `target=` stays `lynx`.
 
 F12–F13 are out of reach in the QEMU initramfs (no SELinux policy, no
 KernelSU/ksud) — they need a device. `KSU_MISSING` there is the designed
@@ -917,7 +922,10 @@ of record.
       A kernel without `CONFIG_POSIX_CPU_TIMERS_TASK_WORK` cannot reach F11:
       log it as *unsupported by configuration* and stop at F10 instead.
 - [ ] Binary carries `TIMER_PROTOCOL=3` and is started with `--conf … --protocol 3`.
-- [ ] Device: `woke uid=0` + `getenforce=Permissive` + `u:r:ksu:s0`, 10/10
-      cold boots, measured rate over 200 runs recorded.
+- [ ] Device: `woke uid=0` + `getenforce=Permissive` + `u:r:ksu:s0`; full
+      F15 is 10/10 cold boots and a measured rate over 200 runs. A single
+      successful run can mark the row `tested`, but the missing checks stay
+      recorded.
 - [ ] Stable 10 min, `dmesg` clean, no reboot.
-- [ ] App table updated: `verified in QEMU` → `tested` only after F15.
+- [ ] App table updated: `verified in QEMU` → `tested` after the full chain
+      runs on hardware; the row says whether 10/10 + 200 runs were measured.

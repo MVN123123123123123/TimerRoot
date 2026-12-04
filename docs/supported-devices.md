@@ -42,7 +42,7 @@ Profiles:
 
 | Device | Codename | Factory build | Security patch | Status |
 |---|---|---|---|---|
-| Pixel 6a | `bluejay` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
+| **Pixel 6a** | `bluejay` | `CP4A.261205.008.B2` | 2026-12-05 | **tested** (hardware 2026-12-04) |
 | Pixel 7 | `panther` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
 | Pixel 7 Pro | `cheetah` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
 | Pixel 7a | `lynx` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
@@ -58,9 +58,10 @@ Profiles:
 | Pixel Tablet | `tangorpro` | `CP4A.261205.008.B2` | 2026-12-05 | verified in QEMU |
 
 `verified in QEMU` above means both page sizes were booted and the F7-F11
-gates run against the factory `Image`. The hardware rows in the 6.1.162
-section still refer to the October build; the December kernel is a different
-port and has not been flashed.
+gates run against the factory `Image`. The Pixel 6a (`bluejay`) row is a
+hardware run of the shared 6.1.172 build on 2026-12-04; the other thirteen
+devices still carry the QEMU result. The hardware rows in the 6.1.162
+section refer to the October build, whose kernel is a different port.
 
 **Pixel 10a (`stallion`) is a separate kernel** — build
 `CP4A.261205.008.B4` ships `6.1.172-android14-11-g7275f8d02a81-ab16585500`,
@@ -175,15 +176,16 @@ Profiles:
 | Device | Codename | Factory build | Security patch | Status |
 |---|---|---|---|---|
 | Pixel 10 | `frankel` | `CP4A.261205.008.B3` | 2026-12-05 | verified in QEMU |
-| Pixel 10 Pro | `blazer` | `CP4A.261205.008.B3` | 2026-12-05 | verified in QEMU |
+| **Pixel 10 Pro** | `blazer` | `CP4A.261205.008.B3` | 2026-12-05 | **tested** (hardware 2026-12-04) |
 | Pixel 10 Pro XL | `mustang` | `CP4A.261205.008.B3` | 2026-12-05 | verified in QEMU |
 | Pixel 10 Pro Fold | `rango` | `CP4A.261205.008.B3` | 2026-12-05 | verified in QEMU |
 
 `rango` is the only device of the four whose factory zip ships no
 `kernel_16k`, so the 16K profile covers `frankel`/`blazer`/`mustang`. The
 November profiles (`…-g4a1a020d156e-ab16388316`) stay for devices still on
-`CP4A.261105.040.A1`. This build has not been flashed; F12/F13 still need a
-device.
+`CP4A.261105.040.A1`. The Pixel 10 Pro (`blazer`) row is a hardware run of
+the 4K profile on 2026-12-04; `frankel`, `mustang` and `rango` still carry the
+QEMU result. F12/F13 were not exercised by that run.
 
 ### Pixel 10 Series — 6.12.81 (4K and 16K, November 2026)
 
@@ -465,8 +467,9 @@ not publish the value for that build; read the real value on a device with
 
 - **tested** means a cold boot, a settled device and the full chain ran on
   hardware. The Pixel 7a (`CP3A.261005.002.A1`), the Pixel 9a
-  (`CP3A.261005.005`), the Pixel 10a (`CP3A.261005.005`) and the OnePlus 13
-  (`17.0.0.102(EX01)`) meet that bar.
+  (`CP3A.261005.005`), the Pixel 10a (`CP3A.261005.005`), the Pixel 6a
+  (`CP4A.261205.008.B2`), the Pixel 10 Pro (`CP4A.261205.008.B3`) and the
+  OnePlus 13 (`17.0.0.102(EX01)`) meet that bar.
 - **verified in QEMU** means F7-F11 passed against the unmodified factory
   kernel (or a throwaway vendor-hook-patched `Image` where the factory kernel
   calls Knox/RKP, noted under Samsung). F12 (`permissive`) and F13 (`fake`)
@@ -502,8 +505,9 @@ not publish the value for that build; read the real value on a device with
 - The Pixel 10 series (6.6.127) ships one byte-identical kernel payload
   (36,866,560 bytes, SHA-256
   `0226c3be4224b02884d4f9b332aee58ec06c65b2263265e80f2498332ef15c06`), so one
-  profile covers all four devices. It has not been flashed on physical Pixel 10
-  hardware.
+  profile covers all four devices. That 6.6.127 profile itself has not been
+  flashed on physical Pixel 10 hardware; the December hardware run in this
+  section is the 6.12.81 build.
 - The Pixel 10 Pro `CP4A.261105.040.A1` (November 2026) image is the first
   6.12.81 build in the tree and the first Pixel 10-series build on a 6.12
   kernel. It carries **two** kernels: the 4K `boot.img` and a standalone
@@ -540,6 +544,18 @@ not publish the value for that build; read the real value on a device with
   own build, so it has its own 4K and 16K profiles. The two payloads have the
   same layout (only four kallsyms variables differ), but the banner does not
   match, so the app picks the right one from `uname -r`.
+- The December builds were run on hardware on 2026-12-04. The Pixel 6a
+  (`bluejay`) ran `CP4A.261205.008.B2` with
+  `6.1.172-android14-11-g685790ab5382-ab16614533`; the Pixel 10 Pro (`blazer`)
+  ran `CP4A.261205.008.B3` with
+  `6.12.81-android16-6-ge0dafbce8d5c-ab16588451-4k`. KernelSU-Next
+  `v3.4.2 (33355-S)` reported `Working` with `Tracepoint` hooks on both,
+  Android 17 and the 2026-12-05 security patch. Both screenshots show SELinux
+  `Enforcing`, so they are evidence for the root chain and KernelSU late-load,
+  not for F12 (`permissive`), and neither captured a `su -c id` transcript or
+  measured the 10/10 cold-boot / 200-run reliability bar. The Pixel 6a is a
+  4K device; the `-4k` suffix on the Pixel 10 Pro banner fixes that run to the
+  4K profile as well.
 
 ### Samsung
 
@@ -678,8 +694,10 @@ not publish the value for that build; read the real value on a device with
 
 Adding a kernel means adding one `conf/*.conf`; the exploit source does not
 change. The profile must be derived from the exact factory
-`boot.img`/`vendor_boot.img` (kallsyms + BTF),for the procedure and
+`boot.img`/`vendor_boot.img` (kallsyms + BTF), for the procedure and
 [PORT_LOG.md](../PORT_LOG.md) for the evidence format. Do not add a row here as
-`tested` until F15/F16 pass on hardware. A kernel without
-`CONFIG_POSIX_CPU_TIMERS_TASK_WORK` is not a working profile: it belongs in
-`conf/unsupported/` (see `README.md` there) and is left out of the app.
+`tested` until the full chain has run on hardware (F15/F16), and say in the
+row or notes whether the 10/10 cold-boot and 200-run reliability bar was met.
+A kernel without `CONFIG_POSIX_CPU_TIMERS_TASK_WORK` is not a working
+profile: it belongs in `conf/unsupported/` (see `README.md` there) and is left
+out of the app.

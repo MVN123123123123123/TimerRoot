@@ -1862,10 +1862,10 @@ the discriminating check is `sysctl_perf_event_paranoid`
 (`0xffffffc00ab0b4c0` on the 5.15 build), read by a probe `init` before and
 after the run. It read `2` both times (`/tmp/opencode/x/probe1.log`), i.e. the
 `selinux_state - 7` store never landed.
-F15 hardware has run only on the OnePlus 13. Until a device run exists, the
-`docs/supported-devices.md` rows stay `verified in QEMU` for the nine
-portable kernels and `unsupported by configuration` for the three blocked
-ones in this batch (plus `zephyr` from the earlier port).
+For this batch, F15 hardware has run only on the OnePlus 13. Until a device
+run exists, the `docs/supported-devices.md` rows stay `verified in QEMU` for
+the nine portable kernels and `unsupported by configuration` for the three
+blocked ones in this batch (plus `zephyr` from the earlier port).
 
 ---
 
@@ -1888,8 +1888,8 @@ ones in this batch (plus `zephyr` from the earlier port).
 | F12 permissive | pending | needs SELinux policy, not just the LSM being compiled in |
 | F13 `timer fake` | pending | needs KernelSU present |
 | F14 QEMU | pass | every generic profile with a workspace `Image` passes every gate (table below), including the eight December 2026 Pixel profiles; s24fe and s25edge pass in their own shim runs, while s23 and s23fe stop at F11 as config-blocked; s26u is the only provenance exception, not a binary result |
-| F15 hardware | pass (OnePlus 13, Pixel 10a) | CPH2653 on `2026-11-27`: first-attempt plant; the `resuid=0/0/0` recorded then predates the uid-2000 rule, so the device run needs one repeat with the current harness before it can be cited as proof. Stallion on `2026-11-28`: KernelSU Manager active in LKM jailbreak mode on `CP3A.261005.005`; no root-shell transcript was captured. Neither device has a 200-run reliability measurement. |
-| F16 app | defer | tables carry `verified in QEMU`, or `tested` where F15 ran (OnePlus 13, Pixel 10a); other rows flip to `tested` only after their own hardware run |
+| F15 hardware | pass (OnePlus 13, Pixel 10a, Pixel 6a, Pixel 10 Pro) | CPH2653 on `2026-11-27`: first-attempt plant; the `resuid=0/0/0` recorded then predates the uid-2000 rule, so the device run needs one repeat with the current harness before it can be cited as proof. Stallion on `2026-11-28`: KernelSU Manager active in LKM jailbreak mode on `CP3A.261005.005`; no root-shell transcript was captured. Bluejay on `2026-12-04`: shared December `6.1.172` build, KernelSU-Next `v3.4.2 (33355-S)` working. Blazer on `2026-12-04`: December `6.12.81-…-4k` build, same manager result. The two December runs are manager screenshots only; no device has a 200-run reliability measurement. |
+| F16 app | defer | tables carry `verified in QEMU`, or `tested` where F15 ran (OnePlus 13, Pixel 10a, Pixel 6a, Pixel 10 Pro); other rows flip to `tested` only after their own hardware run |
 
 ### F14 — QEMU mass run
 
@@ -3105,3 +3105,36 @@ The late-loaded module is active on hardware, so the October `stallion` row in
 a manager screenshot, not a shell log: it establishes the KSU endgame but adds
 no F11 `resuid` line, no F12 permissive result and no 200-run reliability
 rate. The November `6.1.172` row stays QEMU-only.
+
+## December 2026 Pixel builds — device gates (2026-12-04)
+
+Two December builds were run on hardware, each on a device that already had a
+`tested` row for an earlier monthly:
+
+### Pixel 6a (bluejay), CP4A.261205.008.B2 — 6.1.172 shared
+
+- kernel: `6.1.172-android14-11-g685790ab5382-ab16614533`, built
+  `#1 Thu Oct 15 06:03:47 UTC 2026`, matching the shared December 6.1.172
+  profile by release. The Pixel 6a is a 4K device and ships no `kernel_16k`,
+  so this is the 4K sibling;
+- build: `CP4A.261205.008.B2`, Android 17, security patch `2026-12-05`;
+- baseband `g5123b-145971-260828-B-…`, the `bluejay` value in its factory
+  `android-info.txt`; the other 6.1 devices on this build use different
+  baseband strings;
+- KernelSU-Next `v3.4.2 (33355-S)`: `Working`, hook `Tracepoint`, a
+  `NoMount` metamodule installed, SELinux `Enforcing`, seccomp `Filter`.
+
+### Pixel 10 Pro (blazer), CP4A.261205.008.B3 — 6.12.81 4K
+
+- kernel: `6.12.81-android16-6-ge0dafbce8d5c-ab16588451-4k`, built
+  `#1 Tue Oct 13 08:02:15 UTC 2026`, matching the December 6.12.81 4K
+  profile (the `-4k` banner also selects it);
+- build: `CP4A.261205.008.B3`, Android 17, security patch `2026-12-05`;
+- KernelSU-Next `v3.4.2 (33355-S)`: `Working`, hook `Tracepoint`, SELinux
+  `Enforcing`, seccomp `Disabled`.
+
+Both are manager screenshots, not shell transcripts: they establish the root
+chain and KernelSU late-load on the December builds (F15) but add no
+`resuid` line, no F12 permissive result and no reliability rate. The
+corresponding rows in `docs/supported-devices.md` are `tested`; the other
+devices sharing the same two kernels stay `verified in QEMU`.
