@@ -466,10 +466,62 @@ def find_cred_req(path, symbols, sizes, btf_size):
     return btf_size
 
 
+def find_posix_timers_cache(path, symbols, sizes):
+    """
+    Address of the posix_timers_cache variable, from posixtimer_init.
+
+    The variable is `static __ro_after_init`, so LTO builds can fold its name
+    into an anonymous `__timer_data.N` kallsyms entry and the name lookup
+    fails while the code is unchanged.  posixtimer_init is the only writer:
+
+        bl   __kmem_cache_create_args
+        adrp xM, <page>
+        ...
+        str  x0, [xM, #imm]          // posix_timers_cache = cache
+
+    The variable address (the slot the later `ldr x0, [xM, #imm]` reads), not
+    the pointer stored in it, is what the alloc site resolves against.
+    """
+    for name in ('posixtimer_init', 'init_posix_timers',
+                 'posixtimer_init_sigqueue'):
+        addr = symbols.get(name)
+        if not addr or name == 'posixtimer_init_sigqueue':
+            continue
+        insns = disassemble_at(path, addr,
+                               min(max(sizes.get(name, 0x100), 0x120) + 0x40,
+                                   0x800))
+        for i, (_, mnem, ops) in enumerate(insns):
+            if mnem != 'bl' or 'kmem_cache_create' not in ops:
+                continue
+            page = {}
+            for _, mnem2, ops2 in insns[i + 1:i + 13]:
+                if mnem2 == 'adrp':
+                    m = re.match(r'(x\d+),', ops2)
+                    if m:
+                        page[m.group(1)] = adrp_target(ops2)
+                    continue
+                if (mnem2 == 'str' and
+                        re.match(r'x0,\s*\[x\d+', ops2)):
+                    m = re.match(r'x0,\s*\[(x\d+)(?:,\s*#(0x[0-9a-f]+|\d+))?\]',
+                                 ops2)
+                    if m and page.get(m.group(1)) is not None:
+                        slot = page[m.group(1)] + (int(m.group(2), 0)
+                                                   if m.group(2) else 0)
+                        print(f"[+] posix_timers_cache recovered from {name}"
+                              f" cache-create store: 0x{slot:016x}",
+                              file=sys.stderr)
+                        return slot
+            break
+    return None
+
+
 def find_timer_site(path, symbols, sizes):
     cachep = symbols.get('posix_timers_cache')
     if not cachep:
-        raise DeriveError("posix_timers_cache not in kallsyms")
+        cachep = find_posix_timers_cache(path, symbols, sizes)
+    if not cachep:
+        raise DeriveError("posix_timers_cache not in kallsyms and not "
+                          "recoverable from posixtimer_init")
     for func in ('alloc_posix_timer', 'do_timer_create'):
         site = find_cache_alloc_site(path, symbols.get(func),
                                      sizes.get(func, 0x400), cachep, 'timer')

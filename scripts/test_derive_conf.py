@@ -135,6 +135,39 @@ class SiteTests(unittest.TestCase):
         ]
         self.assertTrue(dc.resolve_cachep_before(insns, 3, cachep))
 
+    def test_cachep_is_recovered_from_the_init_store(self):
+        """An LTO build can drop posix_timers_cache from kallsyms.
+
+        OPPO 6.18.21 (ga78682d7ab51) keeps the variable `__ro_after_init` and
+        names it `__timer_data.2`, so only the store in posixtimer_init
+        identifies it.  Refusing the profile there would be wrong.
+        """
+        slot = 0xFFFFFFC081A6B230
+        page = slot & ~0xFFF
+        insns = [
+            (0x2000, 'adrp', f'x0, 0x{page >> 12 << 12:x}'),
+            (0x2004, 'add', 'x0, x0, #0x9d9'),
+            (0x2008, 'bl', 'kmem_cache_create_args'),
+            (0x200c, 'adrp', f'x9, 0x{page:x}'),
+            (0x2010, 'str', 'x0, [x9, #0x230]'),
+        ]
+        with mock.patch.object(dc, 'disassemble_at', return_value=insns):
+            got = dc.find_posix_timers_cache(
+                'vmlinux', {'posixtimer_init': 0x2000,
+                            'init_posix_timers': 0x2000}, {})
+        self.assertEqual(got, slot)
+
+    def test_no_init_store_leaves_the_cachep_unknown(self):
+        insns = [
+            (0x2000, 'nop', ''),
+            (0x2004, 'bl', 'kmem_cache_create_args'),
+            (0x2008, 'mov', 'x0, xzr'),
+        ]
+        with mock.patch.object(dc, 'disassemble_at', return_value=insns):
+            self.assertIsNone(dc.find_posix_timers_cache(
+                'vmlinux', {'posixtimer_init': 0x2000}, {}))
+
+
 
 class VendorExtTests(unittest.TestCase):
     """android_arch_task_struct_size decides task_alloc_bytes (F4)."""
