@@ -160,6 +160,10 @@ the workflow itself, and on manual dispatch. It:
 The tag is fixed so the app's download URL never changes; only the assets are
 replaced. The app fetches
 `https://github.com/MVN123123123123123/TimerRoot/releases/download/bingchiling/timer`.
+Stable builds compare that asset's hash with the installed binary and show a
+Home reminder when they differ. `.github/workflows/beta-timer.yml` patches
+`BinaryUpdateChecker.BINARY_UPDATE_CHECK` to false, since the beta channel
+already force-refreshes its own asset.
 
 ## Adding a kernel profile
 

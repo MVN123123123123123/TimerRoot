@@ -38,12 +38,17 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 import rikka.shizuku.Shizuku;
@@ -124,6 +129,7 @@ public class MainActivity extends Activity {
     private TextView detailModel;
     private TextView detailMode;
     private TextView detailKernel;
+    private TextView detailProfile;
     private TextView detailKsud;
     private TextView detailKsu;
     private TextView detailSelinux;
@@ -139,12 +145,33 @@ public class MainActivity extends Activity {
     private MaterialSwitch bootToggle;
     private MaterialSwitch softToggle;
     private MaterialSwitch updateToggle;
+    private MaterialSwitch permissiveToggle;
     private TextView updateStatus;
+    private TextView profileSelection;
+    private volatile KernelProfiles.Catalog profileCatalog;
+    /** Guards the one re-stage attempt per session (see renderProfileSelection). */
+    private volatile boolean restageTried;
     private TextView updateBannerTitle;
     private TextView updateBannerDetail;
     private LinearLayout updateBanner;
     private volatile int latestKnownCode;
     private boolean updateChecking;
+    /*
+     * Stable exploit-binary update reminder and the on-device backup list.
+     * Beta builds never run the network check (the workflow patches
+     * BinaryUpdateChecker.BINARY_UPDATE_CHECK to false).
+     */
+    private LinearLayout binaryBanner;
+    private TextView binaryBannerTitle;
+    private TextView binaryBannerDetail;
+    private TextView binaryUpdateStatus;
+    private TextView backupStatus;
+    private LinearLayout backupList;
+    private String installedBinarySha;
+    private String latestBinarySha;
+    private boolean binaryInfoKnown;
+    private int backupLoadGeneration;
+    private boolean restoringBackup;
     /** Guards switch state restores so programmatic setChecked() does not
      *  re-trigger the user-facing checked listener. */
     private boolean applyingSwitchState;
@@ -164,14 +191,24 @@ public class MainActivity extends Activity {
             service = IUserService.Stub.asInterface(binder);
             bound = true;
             addLog("user service connected");
-            applySamsungModeToService();
             refreshDetails();
+            maybeAutoRefreshBeta();
+            loadBackups();
+            /*
+             * The pin names a file the exploit opens, and an imported one is
+             * only a copy in app storage until the service stages it. Stage
+             * first, then push the mode and pin, so a freshly connected
+             * service never receives a pin for a file that is not there yet.
+             */
+            restoreImportedProfile(() -> {
+                applySamsungModeToService();
+                loadProfileCatalog(null);
+            });
             if (pendingServiceAction != null) {
                 Runnable action = pendingServiceAction;
                 pendingServiceAction = null;
                 ui.post(action);
             }
-            maybeAutoRefreshBeta();
         }
 
         @Override
@@ -261,6 +298,14 @@ public class MainActivity extends Activity {
         updateBanner.setVisibility(View.GONE);
         body.addView(updateBanner);
 
+        binaryBanner = buildBinaryUpdateBanner();
+        binaryBanner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams binaryBannerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        binaryBannerParams.topMargin = dp(10);
+        body.addView(binaryBanner, binaryBannerParams);
+
         body.addView(spacer(20));
 
         statusCard = new LinearLayout(this);
@@ -320,6 +365,7 @@ public class MainActivity extends Activity {
         detailMode = addRow(details, "MODE", "-", true);
         detailModel = addRow(details, "MODEL", "-", true);
         detailKernel = addRow(details, "KERNEL", "-", true);
+        detailProfile = addRow(details, "PROFILE", "-", true);
         detailKsud = addRow(details, "KSUD", "-", true);
         detailKsu = addRow(details, "KERNELSU", "-", true);
         detailSelinux = addRow(details, "SELINUX", "-", true);
@@ -361,12 +407,26 @@ public class MainActivity extends Activity {
                 + "installs the copy bundled in the APK (replacing any newer "
                 + "download); Download fetches the latest build from GitHub. "
                 + "Install channel and auto-root keep the installed binary and "
-                + "only refresh the profiles."));
+                + "only refresh the profiles. The last 10 distinct binaries "
+                + "are kept on the device, so a bad update can be rolled back "
+                + "here."));
         exploit.addView(spacer(14));
         exploit.addView(buttonRow(
                 compactButton("Prepare binary", v -> prepare()),
                 compactButton("Download exploit", v -> downloadTimer())));
         body.addView(exploit);
+
+        addSection(body, "Binary backups");
+        LinearLayout backups = paddedCard();
+        backupStatus = bodyText("Connect Shizuku to read the saved binaries.");
+        backups.addView(backupStatus);
+        backups.addView(spacer(12));
+        backupList = new LinearLayout(this);
+        backupList.setOrientation(LinearLayout.VERTICAL);
+        backups.addView(backupList);
+        body.addView(backups);
+        body.addView(spacer(10));
+        body.addView(compactButton("Refresh backups", v -> loadBackups()));
 
         addSection(body, "Device mode");
         LinearLayout samsungCard = card();
@@ -385,6 +445,37 @@ public class MainActivity extends Activity {
                 + "different KernelSU manager is rejected. Turn it off to use "
                 + "the generic profile on a Samsung device, or on to try the "
                 + "Samsung chain elsewhere."));
+
+        addSection(body, "Kernel profile");
+        LinearLayout profileCard = paddedCard();
+        profileCard.addView(bodyText("The exploit reads every kernel offset "
+                + "from a per-build profile. Normally the app picks the one "
+                + "whose release matches uname -r. Some kernels cannot be told "
+                + "apart that way - a vendor build tagged \"maybe-dirty\", or "
+                + "several Samsung models sharing one 6.1.162 release - so "
+                + "choose the profile yourself."));
+        profileCard.addView(spacer(12));
+        profileSelection = bodyText("Connect Shizuku to list the profiles.");
+        profileCard.addView(profileSelection);
+        profileCard.addView(spacer(12));
+        profileCard.addView(buttonRow(
+                compactButton("Choose profile", v -> showProfilePicker()),
+                compactButton("Automatic", v -> useAutomaticProfile())));
+        profileCard.addView(spacer(10));
+        profileCard.addView(buttonRow(
+                compactButton("Import profile", v -> pickProfileFile()),
+                compactButton("Remove import", v -> removeImportedProfile())));
+        body.addView(profileCard);
+        body.addView(spacer(12));
+        body.addView(hintCard("A chosen profile overrides the device checks "
+                + "the app applies to dirty and Samsung kernels. The release "
+                + "and page size are still verified by the binary, so a "
+                + "mismatched pick fails there instead of running with the "
+                + "wrong offsets. Automatic selection is fail-closed.\n\n"
+                + "Import adds one .conf from storage for a kernel the app "
+                + "does not ship yet, so a new build can be tried without a "
+                + "new APK. It is checked against the same required fields "
+                + "the exploit enforces before it is accepted."));
 
         addSection(body, "Auto-root");
         LinearLayout autoCard = card();
@@ -413,6 +504,21 @@ public class MainActivity extends Activity {
                 + "Install the channel once so later boots can reach Shizuku without "
                 + "Wi-Fi; unlocking is still required. Install channel needs an "
                 + "active root shell or KernelSU - get root first."));
+
+        addSection(body, "SELinux");
+        LinearLayout permissiveCard = card();
+        permissiveToggle = addToggleRow(permissiveCard, "Keep SELinux permissive",
+                "Re-apply setenforce 0 through su after KernelSU loads",
+                (b, on) -> applyKeepPermissive(on));
+        body.addView(permissiveCard);
+        body.addView(spacer(12));
+        body.addView(hintCard("KernelSU's module init forces SELinux back to "
+                + "Enforcing about half a second after it late-loads, which "
+                + "overwrites the exploit's own write. With this on, TimerRoot "
+                + "runs setenforce 0 through su and confirms it afterwards. "
+                + "Turn it off to leave the kernel at whatever state KernelSU "
+                + "settles on; the exploit's own permissive write still happens. "
+                + "Does not affect Samsung mode, which leaves SELinux to ksud."));
 
         addSection(body, "Boot screen");
         LinearLayout bootCard = card();
@@ -455,8 +561,11 @@ public class MainActivity extends Activity {
         body.addView(updateCard);
         body.addView(spacer(10));
         updateStatus = bodyText("Not checked yet.");
+        binaryUpdateStatus = bodyText("Exploit binary: not checked yet.");
         LinearLayout statusCardUpdate = paddedCard();
         statusCardUpdate.addView(updateStatus);
+        statusCardUpdate.addView(spacer(8));
+        statusCardUpdate.addView(binaryUpdateStatus);
         body.addView(statusCardUpdate);
         body.addView(spacer(10));
         body.addView(buttonRow(
@@ -793,6 +902,70 @@ public class MainActivity extends Activity {
         return banner;
     }
 
+    /**
+     * Stable-only reminder that the published exploit binary differs from the
+     * installed one. It never installs by itself: the button starts the same
+     * Download exploit action the user would run from Settings.
+     */
+    private LinearLayout buildBinaryUpdateBanner() {
+        LinearLayout banner = new LinearLayout(this);
+        banner.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(cSurfaceContainerHigh);
+        bg.setCornerRadius(dp(20));
+        banner.setBackground(bg);
+        banner.setPadding(dp(18), dp(16), dp(18), dp(16));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        binaryBannerTitle = new TextView(this);
+        binaryBannerTitle.setText("Exploit binary update available");
+        binaryBannerTitle.setTextColor(cOnSurface);
+        binaryBannerTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        binaryBannerTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        binaryBannerDetail = new TextView(this);
+        binaryBannerDetail.setText("");
+        binaryBannerDetail.setTextColor(cOnSurfaceVariant);
+        binaryBannerDetail.setAlpha(0.85f);
+        binaryBannerDetail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        binaryBannerDetail.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        detailParams.topMargin = dp(3);
+        texts.addView(binaryBannerTitle);
+        texts.addView(binaryBannerDetail, detailParams);
+        top.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView dismiss = new TextView(this);
+        dismiss.setText("Dismiss");
+        dismiss.setTextColor(cOnSecondaryContainer);
+        dismiss.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        dismiss.setTypeface(Typeface.DEFAULT_BOLD);
+        dismiss.setGravity(Gravity.CENTER);
+        dismiss.setPadding(dp(12), dp(8), dp(12), dp(8));
+        dismiss.setBackground(pressable(roundRect(cSurfaceContainerHigh, 14, 0)));
+        dismiss.setOnClickListener(v -> {
+            if (latestBinarySha != null) {
+                BinaryUpdateChecker.dismiss(this, latestBinarySha);
+            }
+            binaryBanner.setVisibility(View.GONE);
+        });
+        top.addView(dismiss, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        banner.addView(top);
+
+        banner.addView(spacer(14));
+        banner.addView(primaryButton("Update binary", v -> downloadTimer()));
+        return banner;
+    }
+
     private TextView bodyText(String text) {
         TextView view = new TextView(this);
         view.setText(text);
@@ -1073,6 +1246,80 @@ public class MainActivity extends Activity {
                 android.text.format.DateUtils.MINUTE_IN_MILLIS).toString();
         updateStatus.setText(capitalize(message) + ".\nLast checked " + when
                 + ". Installed " + versionName() + ".");
+        updateBinaryUpdateUi();
+    }
+
+    /**
+     * Paints the stable-binary reminder from the cached remote hash. The
+     * comparison is re-run against the installed binary each time, so a
+     * restore or download immediately clears or raises the banner without
+     * another network request.
+     */
+    private void updateBinaryUpdateUi() {
+        if (binaryBanner == null) {
+            return;
+        }
+        if (!binaryUpdateChecksEnabled()) {
+            binaryBanner.setVisibility(View.GONE);
+            if (binaryUpdateStatus != null) {
+                binaryUpdateStatus.setText("Exploit binary: stable update checks"
+                        + " are disabled in this build; the beta channel refreshes"
+                        + " the binary automatically.");
+            }
+            return;
+        }
+        String remote = BinaryUpdateChecker.cachedSha(this);
+        latestBinarySha = remote;
+        boolean differs = binaryInfoKnown && remote != null
+                && (installedBinarySha == null || installedBinarySha.isEmpty()
+                    || !remote.equalsIgnoreCase(installedBinarySha));
+        boolean update = differs
+                && !BinaryUpdateChecker.isDismissed(this, remote);
+        if (binaryBanner != null) {
+            if (update) {
+                showBinaryUpdateBanner(remote);
+            }
+            binaryBanner.setVisibility(update ? View.VISIBLE : View.GONE);
+        }
+        if (binaryUpdateStatus == null) {
+            return;
+        }
+        if (!binaryInfoKnown) {
+            binaryUpdateStatus.setText("Exploit binary: connect Shizuku to"
+                    + " compare the installed binary with the stable release.");
+        } else if (differs) {
+            binaryUpdateStatus.setText("Exploit binary update available: stable "
+                    + BinaryUpdateChecker.shortSha(remote) + " vs installed "
+                    + BinaryUpdateChecker.shortSha(installedBinarySha) + "."
+                    + (update ? "" : " Reminder dismissed."));
+        } else if (remote == null) {
+            String message = BinaryUpdateChecker.lastMessage(this);
+            binaryUpdateStatus.setText(message == null
+                    ? "Exploit binary: not checked yet."
+                    : capitalize(message) + ".");
+        } else {
+            binaryUpdateStatus.setText("Exploit binary up to date ("
+                    + BinaryUpdateChecker.shortSha(remote) + ").");
+        }
+    }
+
+    private void showBinaryUpdateBanner(String remote) {
+        if (binaryBannerTitle == null || binaryBannerDetail == null) {
+            return;
+        }
+        StringBuilder detail = new StringBuilder();
+        detail.append("Stable ").append(BinaryUpdateChecker.shortSha(remote))
+                .append(" · installed ")
+                .append(BinaryUpdateChecker.shortSha(installedBinarySha));
+        long published = BinaryUpdateChecker.cachedTime(this);
+        if (published > 0) {
+            String when = android.text.format.DateUtils.getRelativeTimeSpanString(
+                    published, System.currentTimeMillis(),
+                    android.text.format.DateUtils.DAY_IN_MILLIS).toString();
+            detail.append(" · published ").append(when);
+        }
+        binaryBannerTitle.setText("Exploit binary update available");
+        binaryBannerDetail.setText(detail.toString());
     }
 
     private void applyAutoUpdate(boolean enabled) {
@@ -1090,10 +1337,26 @@ public class MainActivity extends Activity {
      * changed, which is what makes the version comparison trustworthy.
      */
     private void maybeAutoCheckUpdates() {
-        if (!UpdateChecker.isAutoEnabled(this) || !UpdateChecker.isCheckDue(this)) {
+        if (!UpdateChecker.isAutoEnabled(this)) {
+            return;
+        }
+        boolean appDue = UpdateChecker.isCheckDue(this);
+        boolean binaryDue = binaryUpdateChecksEnabled()
+                && BinaryUpdateChecker.isCheckDue(this);
+        if (!appDue && !binaryDue) {
             return;
         }
         runUpdateCheck(false);
+    }
+
+    /**
+     * The stable binary reminder is for stable builds only. The beta build
+     * force-refreshes its own asset, and the workflow also patches the flag
+     * off; this second gate keeps a mispatched build from offering a
+     * downgrade to the stable asset.
+     */
+    private static boolean binaryUpdateChecksEnabled() {
+        return BinaryUpdateChecker.BINARY_UPDATE_CHECK && !AUTO_REFRESH_BETA;
     }
 
     /** The manual button: one at a time, with a toast telling it is running. */
@@ -1113,11 +1376,24 @@ public class MainActivity extends Activity {
         if (updateStatus != null && manual) {
             updateStatus.setText("Checking GitHub…");
         }
+        if (binaryUpdateStatus != null && manual
+                && binaryUpdateChecksEnabled()) {
+            binaryUpdateStatus.setText("Exploit binary: checking the stable release…");
+        }
+        final String installedBinary = installedBinarySha;
         new Thread(() -> {
             UpdateChecker.Result result = UpdateChecker.check(this);
+            BinaryUpdateChecker.Result binary = null;
+            if (binaryUpdateChecksEnabled()) {
+                binary = BinaryUpdateChecker.check(this, installedBinary);
+            }
+            final BinaryUpdateChecker.Result binaryResult = binary;
             ui.post(() -> {
                 updateChecking = false;
                 addLog("update check: " + result.message);
+                if (binaryResult != null) {
+                    addLog("binary update check: " + binaryResult.message);
+                }
                 applyUpdateResult(result, manual);
                 updateUpdateUi();
             });
@@ -1167,6 +1443,221 @@ public class MainActivity extends Activity {
             addLog("could not open the releases page: " + t);
             toast("No browser available");
         }
+    }
+
+    // ------------------------------------------------------- binary backups
+
+    /**
+     * Reads the installed binary identity and the rolling backup list from
+     * the shell service. Both are shell-owned files, so the app cannot list
+     * them directly. Blocking; runs off the UI thread.
+     */
+    private void loadBackups() {
+        if (backupStatus == null || backupList == null) {
+            return;
+        }
+        if (service == null) {
+            backupLoadGeneration++;
+            backupStatus.setText("Connect Shizuku to read the saved binaries.");
+            return;
+        }
+        final IUserService svc = service;
+        final int generation = ++backupLoadGeneration;
+        new Thread(() -> {
+            String info = null;
+            String list = null;
+            String error = null;
+            try {
+                info = svc.binaryInfo();
+            } catch (Throwable t) {
+                error = t.toString();
+            }
+            try {
+                list = svc.listBackups();
+            } catch (Throwable t) {
+                if (error == null) {
+                    error = t.toString();
+                }
+            }
+            final String infoJson = info;
+            final String listJson = list;
+            final String failure = error;
+            ui.post(() -> {
+                if (generation != backupLoadGeneration) {
+                    return;
+                }
+                applyBackupData(infoJson, listJson, failure);
+            });
+        }, "binary-backup-list").start();
+    }
+
+    private void applyBackupData(String infoJson, String listJson, String error) {
+        if (backupStatus == null || backupList == null) {
+            return;
+        }
+        if (error != null) {
+            backupStatus.setText("Could not read the binary backups: " + error);
+            return;
+        }
+        boolean present = false;
+        long bytes = 0;
+        String sha = null;
+        JSONArray backups = new JSONArray();
+        try {
+            if (infoJson != null && !infoJson.isEmpty()) {
+                JSONObject info = new JSONObject(infoJson);
+                present = info.optBoolean("present", false);
+                bytes = info.optLong("bytes", 0);
+                sha = info.optString("sha256", "");
+            }
+            if (listJson != null && !listJson.isEmpty()) {
+                JSONObject list = new JSONObject(listJson);
+                present = list.optBoolean("present", present);
+                if (list.has("bytes")) {
+                    bytes = list.optLong("bytes", bytes);
+                }
+                String listedSha = list.optString("sha256", "");
+                if (!listedSha.isEmpty()) {
+                    sha = listedSha;
+                }
+                JSONArray arr = list.optJSONArray("backups");
+                if (arr != null) {
+                    backups = arr;
+                }
+            }
+        } catch (Throwable t) {
+            backupStatus.setText("Could not parse the binary backups: " + t);
+            return;
+        }
+        if (sha != null && sha.isEmpty()) {
+            sha = null;
+        }
+        installedBinarySha = present ? sha : null;
+        binaryInfoKnown = true;
+
+        String count = backups.length() == 1 ? "1 saved copy"
+                : backups.length() + " saved copies";
+        if (present) {
+            backupStatus.setText("Installed " + formatBytes(bytes)
+                    + " · sha256 " + BinaryUpdateChecker.shortSha(sha)
+                    + " · " + count + ". A copy is saved before every binary"
+                    + " replacement; newest is first.");
+        } else {
+            backupStatus.setText("No binary is installed. " + count
+                    + " are still saved below.");
+        }
+
+        backupList.removeAllViews();
+        if (backups.length() == 0) {
+            backupList.addView(bodyText("No backups yet. This list fills when"
+                    + " a binary is replaced by a download or a new APK."));
+        }
+        for (int i = 0; i < backups.length(); i++) {
+            JSONObject item = backups.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            final String id = item.optString("id", "");
+            if (id.isEmpty()) {
+                continue;
+            }
+            long time = item.optLong("time", 0);
+            long size = item.optLong("bytes", 0);
+            String itemSha = item.optString("sha256", "");
+            final String label = backupTimeLabel(time) + " · "
+                    + formatBytes(size) + "\nsha256 "
+                    + BinaryUpdateChecker.shortSha(itemSha);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            row.setBackground(roundRect(cSurfaceContainerLow, 14, 0));
+            TextView text = bodyText(label);
+            text.setTextColor(cOnSurface);
+            row.addView(text, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(compactButton("Restore",
+                    v -> confirmRestoreBackup(id, label)));
+            backupList.addView(row);
+            backupList.addView(spacer(8));
+        }
+        updateBinaryUpdateUi();
+    }
+
+    private void confirmRestoreBackup(String id, String label) {
+        if (restoringBackup) {
+            toast("A restore is already running");
+            return;
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Restore this binary?")
+                .setMessage("Installs the saved copy:\n\n" + label
+                        + "\n\nThe current /data/local/tmp/timer is saved first,"
+                        + " so this switch is reversible. Kernel profiles are not"
+                        + " changed. A parked exploit process keeps running until"
+                        + " the next reboot.")
+                .setPositiveButton("Restore", (d, w) -> restoreBackup(id))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void restoreBackup(String id) {
+        if (service == null) {
+            toast("Bind the service first");
+            return;
+        }
+        if (restoringBackup) {
+            return;
+        }
+        final IUserService svc = service;
+        restoringBackup = true;
+        addLog("restoring binary backup " + id);
+        new Thread(() -> {
+            String result;
+            boolean ok = false;
+            try {
+                result = svc.restoreBackup(id);
+                ok = result != null && result.startsWith("restored");
+                if (ok) {
+                    String target = svc.run("target");
+                    addLog(target.trim());
+                    if (!target.contains(TIMER_TARGET)) {
+                        ok = false;
+                        addLog("restored binary rejected for this kernel");
+                    }
+                }
+            } catch (Throwable t) {
+                result = "restore failed: " + t;
+            }
+            final String message = result;
+            final boolean restored = ok;
+            ui.post(() -> {
+                restoringBackup = false;
+                addLog(message);
+                toast(restored ? "Binary restored" : message);
+                refreshDetails();
+                loadBackups();
+            });
+        }, "binary-restore").start();
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes >= 1024L * 1024L) {
+            return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+        }
+        if (bytes >= 1024L) {
+            return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        }
+        return bytes + " B";
+    }
+
+    private static String backupTimeLabel(long millis) {
+        if (millis <= 0) {
+            return "Saved copy";
+        }
+        return new SimpleDateFormat("MMM d, HH:mm", Locale.US)
+                .format(new Date(millis));
     }
 
     // ------------------------------------------------------------- state
@@ -1238,6 +1729,10 @@ public class MainActivity extends Activity {
         if (detailMode != null) {
             detailMode.setText(AutoRoot.isSamsungMode(this)
                     ? "Samsung (DEFEX/KDP chain)" : "Generic (kernel conf)");
+        }
+        if (detailProfile != null) {
+            KernelProfiles.Catalog catalog = profileCatalog;
+            detailProfile.setText(catalog == null ? "-" : catalog.summary());
         }
         detailKsud.setText(ksud);
         detailKsu.setText("active".equals(ksu) ? "jailbreak mode (u:r:ksu:s0)" : ksu);
@@ -1376,6 +1871,7 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     toast(result);
                     refreshDetails();
+                    loadBackups();
                 });
             } catch (Throwable t) {
                 addLog("prepare failed: " + t);
@@ -1418,6 +1914,7 @@ public class MainActivity extends Activity {
                 addLog(result.message);
                 autoRefreshRunning = false;
                 refreshDetails();
+                loadBackups();
             });
         }, "beta-binary-refresh").start();
     }
@@ -1488,6 +1985,8 @@ public class MainActivity extends Activity {
                     downloading = false;
                     toast(good ? "Exploit installed" : message);
                     refreshDetails();
+                    loadBackups();
+                    loadProfileCatalog(null);
                 });
             } catch (Throwable t) {
                 addLog("download failed: " + t);
@@ -1747,7 +2246,12 @@ public class MainActivity extends Activity {
                 }
                 String selinux = "";
                 if (loaded) {
-                    selinux = service.keepPermissive();
+                    if (AutoRoot.keepPermissiveEnabled(this)) {
+                        selinux = service.keepPermissive();
+                    } else {
+                        selinux = "selinux left as KernelSU set it"
+                                + " (keep permissive off)";
+                    }
                     addLog("KernelSU loaded: " + selinux);
                     parseInfo(service.info());
                 }
@@ -1806,6 +2310,9 @@ public class MainActivity extends Activity {
         if (softToggle != null) {
             setToggleState(softToggle, AutoRoot.softRestartEnabled(this));
         }
+        if (permissiveToggle != null) {
+            setToggleState(permissiveToggle, AutoRoot.keepPermissiveEnabled(this));
+        }
     }
 
     /** Pushes the effective mode to the bound shell service. */
@@ -1815,6 +2322,9 @@ public class MainActivity extends Activity {
         }
         try {
             service.setSamsungMode(AutoRoot.isSamsungMode(this));
+            // The selection itself lives in the app's preferences; the shell
+            // service cannot read them, so the pin travels beside the mode.
+            service.setProfileOverride(AutoRoot.profileOverride(this));
         } catch (Throwable t) {
             addLog("could not set Samsung mode: " + t);
         }
@@ -1824,6 +2334,17 @@ public class MainActivity extends Activity {
         AutoRoot.setSamsungMode(this, enabled);
         applySamsungModeToService();
         updateAutoRootUi();
+        /*
+         * The picker only offers the group the endgame can run, so a mode
+         * change also changes which profiles are listed. A pin that the new
+         * mode cannot honour is dropped here rather than failing at run time.
+         */
+        /*
+         * Reconcile after the reload, not before: deciding whether the pin is
+         * a Samsung one needs the catalog, which a mode change may have to
+         * refetch.
+         */
+        loadProfileCatalog(this::reconcilePinnedProfile);
         addLog("Samsung mode " + (enabled ? "enabled" : "disabled")
                 + (AutoRoot.isSamsungDevice() ? "" : " (device is not Samsung)"));
         if (enabled) {
@@ -1842,8 +2363,454 @@ public class MainActivity extends Activity {
         AutoRoot.useAutoSamsungMode(this);
         applySamsungModeToService();
         updateAutoRootUi();
+        loadProfileCatalog(this::reconcilePinnedProfile);
         addLog("Samsung mode follows automatic detection: "
                 + (AutoRoot.isSamsungMode(this) ? "on" : "off"));
+    }
+
+    /**
+     * Answers the one question the app cannot answer alone: is this profile a
+     * Samsung one? The directory says so for shipped profiles, but an imported
+     * .conf can declare samsung_mode itself, so the pin's own file is what
+     * decides. Null when the catalog has no such profile.
+     */
+    private Boolean pinnedIsSamsung(String pinned) {
+        KernelProfiles.Catalog catalog = profileCatalog;
+        KernelProfiles.Profile p = catalog == null ? null : catalog.find(pinned);
+        return p == null ? null : p.samsung;
+    }
+
+    /**
+     * Drops a pinned profile that the effective mode can no longer run: a
+     * Samsung profile needs Samsung mode, and a generic one forbids it. The
+     * service would refuse such a pin anyway; clearing it here keeps the
+     * Settings summary honest instead of showing a selection that is ignored.
+     */
+    private void reconcilePinnedProfile() {
+        String pinned = AutoRoot.profileOverride(this);
+        if (pinned == null) {
+            return;
+        }
+        KernelProfiles.Catalog catalog = profileCatalog;
+        boolean wantSamsung = AutoRoot.isSamsungMode(this);
+        Boolean samsungPin = pinnedIsSamsung(pinned);
+        if (samsungPin != null && samsungPin != wantSamsung) {
+            AutoRoot.setProfileOverride(this, null);
+            applySamsungModeToService();
+            addLog("cleared profile pin " + pinned + ": the mode changed");
+            renderProfileSelection();
+            applyDetails();
+            return;
+        }
+        if (catalog != null && catalog.find(pinned) == null) {
+            AutoRoot.setProfileOverride(this, null);
+            applySamsungModeToService();
+            addLog("cleared profile pin " + pinned + ": it is no longer published");
+            renderProfileSelection();
+            applyDetails();
+        }
+    }
+
+    // ------------------------------------------------------- kernel profile
+
+    /**
+     * Loads the published profile list from the service and redraws the
+     * summary. The list lives on /data/local/tmp, which only the shell user
+     * service can read, so this needs a bound service; the caller's thread is
+     * never the UI thread.
+     */
+    private void loadProfileCatalog(Runnable then) {
+        IUserService svc = service;
+        if (svc == null) {
+            if (profileSelection != null) {
+                profileSelection.setText("Connect Shizuku to list the profiles.");
+            }
+            if (then != null) {
+                ui.post(then);
+            }
+            return;
+        }
+        new Thread(() -> {
+            KernelProfiles.Catalog catalog = null;
+            String error = null;
+            try {
+                catalog = KernelProfiles.parse(svc.listProfiles());
+                if (catalog == null) {
+                    error = "the installed timer has no profile list";
+                }
+            } catch (Throwable t) {
+                error = "cannot read the profile list: " + t;
+            }
+            final KernelProfiles.Catalog loaded = catalog;
+            final String failure = error;
+            profileCatalog = loaded;
+            ui.post(() -> {
+                renderProfileSelection();
+                applyDetails();
+                if (failure != null && profileSelection != null) {
+                    profileSelection.setText(failure);
+                }
+                if (then != null) {
+                    then.run();
+                }
+            });
+        }).start();
+    }
+
+    /** The Settings summary line for the current selection. */
+    private void renderProfileSelection() {
+        if (profileSelection == null) {
+            return;
+        }
+        KernelProfiles.Catalog catalog = profileCatalog;
+        if (catalog == null) {
+            profileSelection.setText("Connect Shizuku to list the profiles.");
+            return;
+        }
+        String pinned = AutoRoot.profileOverride(this);
+        KernelProfiles.Profile chosen = catalog.find(pinned);
+        StringBuilder sb = new StringBuilder();
+        if (pinned != null) {
+            if (chosen != null) {
+                sb.append("Pinned: ").append(chosen.label);
+                if (!chosen.automatic) {
+                    sb.append("\nNot the automatic choice for this device.");
+                }
+                if (!chosen.matchesKernel) {
+                    /*
+                     * The service refuses this pin and falls back, so say it
+                     * here instead of leaving the summary claiming a profile
+                     * the next run will not use.
+                     */
+                    sb.append("\nDoes not match this kernel - the next run"
+                            + " falls back to automatic.");
+                }
+            } else {
+                sb.append("Pinned profile is missing: ").append(pinned);
+                /*
+                 * The staged copy does not outlive a reinstall or an app
+                 * update, but the app's own copy does. Try once per session so
+                 * a profile that cannot be staged does not spawn a thread on
+                 * every redraw.
+                 */
+                if (!restageTried && ImportedProfile.file(this).isFile()) {
+                    restageTried = true;
+                    sb.append("\nRe-staging the imported profile...");
+                    // Reload once the push lands: the profile the pin names
+                    // only exists for the service after this completes.
+                    restoreImportedProfile(() -> loadProfileCatalog(null));
+                }
+            }
+        } else {
+            KernelProfiles.Profile auto = catalog.automatic();
+            sb.append(auto == null
+                    ? "No profile matches this kernel."
+                    : "Automatic: " + auto.label);
+        }
+        sb.append("\nKernel ").append(catalog.runningRelease)
+                .append(" · ").append(catalog.runningPageSize / 1024).append("K pages")
+                .append(" · ").append(catalog.profiles.size()).append(" profiles");
+        profileSelection.setText(sb.toString());
+    }
+
+    /** Opens the picker: Samsung models first, then dirty, then generic. */
+    private void showProfilePicker() {
+        if (service == null) {
+            toast("Connect Shizuku first - the profile list lives on the device");
+            return;
+        }
+        loadProfileCatalog(() -> {
+            KernelProfiles.Catalog catalog = profileCatalog;
+            if (catalog == null) {
+                toast("Could not read the profile list");
+                return;
+            }
+            /*
+             * Samsung profiles only run with the DEFEX endgame, and generic
+             * ones never run under it, so the list shows the group that the
+             * current mode can actually use. Offering the other group would
+             * only produce a profile the binary refuses.
+             */
+            showProfilePicker(catalog, catalog.samsungMode ? "samsung" : "generic");
+        });
+    }
+
+    private void showProfilePicker(KernelProfiles.Catalog catalog, String mode) {
+        boolean samsungMode = "samsung".equals(mode);
+        List<KernelProfiles.Profile> list = new ArrayList<>();
+        String title;
+        /*
+         * Group by what the conf declares, not by the directory it sits in:
+         * an imported profile is staged under pushed/ but can be a Samsung one
+         * or a generic one, and only the declared mode decides whether the
+         * endgame can run it. Shipped profiles come first in their natural
+         * order (generic, then dirty), with the imported one last because it
+         * is the least likely and the most likely to be wrong for the device.
+         */
+        for (String kind : new String[]{"generic", "dirty", "samsung", "pushed"}) {
+            if (!samsungMode && "samsung".equals(kind)) {
+                continue;
+            }
+            for (KernelProfiles.Profile p : catalog.ofKind(kind)) {
+                if (p.samsung == samsungMode) {
+                    list.add(p);
+                }
+            }
+        }
+        title = samsungMode ? "Samsung profile" : "Kernel profile";
+        if (list.isEmpty()) {
+            toast("No " + (samsungMode ? "Samsung " : "")
+                    + "profiles are published - press Prepare binary to"
+                    + " republish them");
+            return;
+        }
+
+        String pinned = AutoRoot.profileOverride(this);
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            KernelProfiles.Profile p = list.get(i);
+            StringBuilder line = new StringBuilder(p.label);
+            if (p.name.equals(pinned)) {
+                line.append("  ·  pinned");
+            } else if (p.automatic && pinned == null) {
+                line.append("  ·  automatic");
+            }
+            line.append('\n').append(shortBanner(p.banner()))
+                    .append("  ·  ").append(p.pages());
+            String identity = p.identity();
+            if (identity != null) {
+                line.append("  ·  ").append(identity);
+            }
+            /*
+             * The binary checks release and page size itself, so a profile
+             * that fails here can be pinned but never run. Saying so in the
+             * row is cheaper than a failed attempt under a parked process.
+             */
+            if (!p.matchesKernel) {
+                line.append("\nnot for this kernel (")
+                        .append(catalog.runningRelease).append(", ")
+                        .append(catalog.runningPageSize / 1024)
+                        .append("K pages)");
+            }
+            labels[i] = line.toString();
+        }
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(title)
+                .setItems(labels, (d, which) -> {
+                    KernelProfiles.Profile picked = list.get(which);
+                    pinProfile(picked, catalog);
+                })
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton("Automatic", (d, w) -> useAutomaticProfile())
+                .show();
+    }
+
+    /**
+     * Keeps a long release banner from dominating a list row. The
+     * distinguishing part of a banner is the version and the vendor build
+     * suffix, so the middle is elided rather than the end.
+     */
+    private static String shortBanner(String banner) {
+        if (banner.length() <= 48) {
+            return banner;
+        }
+        return banner.substring(0, 22) + "…"
+                + banner.substring(banner.length() - 22);
+    }
+
+    /** Pins one profile, confirming first when it is not the auto choice. */
+    private void pinProfile(KernelProfiles.Profile profile,
+                            KernelProfiles.Catalog catalog) {
+        if (profile.automatic) {
+            applyProfileOverride(profile);
+            return;
+        }
+        StringBuilder message = new StringBuilder();
+        if (!profile.matchesKernel) {
+            /*
+             * No pin can make the binary accept a release or page-size
+             * mismatch: it checks both itself and exits. Refusing here keeps
+             * the run from being spent on a profile that cannot work.
+             */
+            message.append("This profile does not match this device's kernel.")
+                    .append("\n\n")
+                    .append("Profile: ").append(profile.label).append('\n')
+                    .append("Accepts: ").append(profile.banner())
+                    .append("  ·  ").append(profile.pages()).append('\n')
+                    .append("This device: ").append(catalog.runningRelease)
+                    .append("  ·  ").append(catalog.runningPageSize / 1024)
+                    .append("K pages\n\n")
+                    .append("The exploit checks both itself and refuses to run,"
+                            + " so this profile cannot be used here.");
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle("Profile does not fit this kernel")
+                    .setMessage(message.toString())
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        message.append("This profile is not the automatic choice for this device.")
+                .append("\n\n")
+                .append("Profile: ").append(profile.label).append('\n')
+                .append("Release: ").append(profile.banner()).append('\n')
+                .append("Pages: ").append(profile.pages());
+        String identity = profile.identity();
+        if (identity != null) {
+            message.append('\n').append("Expects: ").append(identity);
+        }
+        message.append("\n\n")
+                .append("This device: ").append(catalog.deviceModel)
+                .append(" / Android ").append(catalog.androidRelease)
+                .append(" / SDK ").append(catalog.sdkInt).append('\n')
+                .append("Kernel: ").append(catalog.runningRelease)
+                .append('\n')
+                .append("Mismatched profile. Use it anyway?");
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Pin a different profile?")
+                .setMessage(message.toString())
+                .setPositiveButton("Use anyway", (d, w) -> applyProfileOverride(profile))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void applyProfileOverride(KernelProfiles.Profile profile) {
+        AutoRoot.setProfileOverride(this, profile.name);
+        applySamsungModeToService();
+        addLog("profile pinned: " + profile.name + " (" + profile.label + ")");
+        renderProfileSelection();
+        applyDetails();
+        toast("Using " + profile.label);
+    }
+
+    private void useAutomaticProfile() {
+        AutoRoot.setProfileOverride(this, null);
+        applySamsungModeToService();
+        addLog("kernel profile follows automatic selection again");
+        renderProfileSelection();
+        applyDetails();
+        toast("Automatic profile selection");
+    }
+
+    // --------------------------------------------------- imported profiles
+
+    private static final int REQUEST_PROFILE_FILE = 1004;
+
+    private void pickProfileFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_PROFILE_FILE);
+        } catch (Throwable t) {
+            toast("No file picker available");
+        }
+    }
+
+    /**
+     * Reads a chosen .conf, stores it and stages it with the service. The
+     * profile is kept as a file rather than only as a pin so a reboot, which
+     * recreates the shell user service, can put it back without the user
+     * having to pick it again.
+     */
+    private void importProfile(String text) {
+        String problem = ImportedProfile.store(this, text);
+        if (problem != null) {
+            addLog("profile import refused: " + problem);
+            ui.post(() -> toast("Profile refused: " + problem));
+            return;
+        }
+        final String name = ImportedProfile.name();
+        // A new import deserves its own re-stage attempt.
+        restageTried = false;
+        IUserService svc = service;
+        if (svc == null) {
+            addLog("profile import stored; connect Shizuku to stage it");
+            ui.post(() -> toast("Stored - connect Shizuku to stage it"));
+            return;
+        }
+        new Thread(() -> {
+            String staged;
+            try {
+                staged = ImportedProfile.stage(this, svc);
+            } catch (Throwable t) {
+                staged = null;
+            }
+            final String result = staged;
+            ui.post(() -> {
+                if (result == null) {
+                    addLog("profile import could not be staged");
+                    toast("Stored, but the profile could not be staged");
+                    return;
+                }
+                addLog("profile import: " + result);
+                toast("Imported " + name);
+                loadProfileCatalog(() -> {
+                    KernelProfiles.Catalog catalog = profileCatalog;
+                    KernelProfiles.Profile profile = catalog == null
+                            ? null : catalog.find(result);
+                    if (profile != null) {
+                        pinProfile(profile, catalog);
+                    }
+                });
+            });
+        }).start();
+    }
+
+    /** Deletes the imported profile from app storage and from the service. */
+    private void removeImportedProfile() {
+        final String name = ImportedProfile.name();
+        ImportedProfile.delete(this);
+        restageTried = false;
+        if (ImportedProfile.pinnedName().equals(AutoRoot.profileOverride(this))) {
+            useAutomaticProfile();
+        }
+        IUserService svc = service;
+        if (svc == null) {
+            addLog("removed the imported profile");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                svc.removeProfile(name);
+            } catch (Throwable ignored) {
+            }
+            ui.post(() -> {
+                addLog("removed the imported profile");
+                loadProfileCatalog(null);
+            });
+        }).start();
+    }
+
+    /**
+     * Re-stages the stored import when the service no longer has it: after a
+     * reboot, an app update, or a reinstall of the shell user service. Runs
+     * {@code then} on the UI thread when there was nothing to do, or after the
+     * push finishes, so the caller can push the pin only once the file the pin
+     * names actually exists.
+     */
+    private void restoreImportedProfile(Runnable then) {
+        IUserService svc = service;
+        if (svc == null || !ImportedProfile.file(this).isFile()) {
+            if (then != null) {
+                ui.post(then);
+            }
+            return;
+        }
+        new Thread(() -> {
+            String staged = ImportedProfile.stage(this, svc);
+            if (staged != null) {
+                addLog("re-staged the imported profile: " + staged);
+            }
+            if (then != null) {
+                ui.post(then);
+            }
+        }).start();
+    }
+
+    /** Convenience for the paths that only want the staging to happen. */
+    private void restoreImportedProfile() {
+        restoreImportedProfile(null);
     }
 
     private void applySoftRestart(boolean enabled) {
@@ -1877,6 +2844,20 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Restart Android", (d, w) -> softRestartNow())
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    /**
+     * Stores the user's choice for the post-KernelSU SELinux re-apply. The
+     * exploit's own permissive write is unaffected; only the {@code setenforce
+     * 0} that TimerRoot repeats through su is skipped.
+     */
+    private void applyKeepPermissive(boolean enabled) {
+        AutoRoot.setKeepPermissiveEnabled(this, enabled);
+        updateAutoRootUi();
+        addLog("keep SELinux permissive " + (enabled ? "enabled" : "disabled"));
+        if (!enabled) {
+            toast("SELinux will stay at whatever state KernelSU sets");
+        }
     }
 
     private void applyBootUi(boolean enabled) {
@@ -2027,6 +3008,20 @@ public class MainActivity extends Activity {
         if (requestCode == REQUEST_BOOT_MEDIA && resultCode == RESULT_OK
                 && data != null && data.getData() != null) {
             copyBootMedia(data.getData());
+        } else if (requestCode == REQUEST_PROFILE_FILE && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            new Thread(() -> {
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) {
+                        throw new Exception("cannot open " + uri);
+                    }
+                    importProfile(ImportedProfile.read(in));
+                } catch (Throwable t) {
+                    addLog("profile import failed: " + t);
+                    ui.post(() -> toast("Could not read the profile"));
+                }
+            }).start();
         }
     }
 

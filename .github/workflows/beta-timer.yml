@@ -185,6 +185,18 @@ jobs:
           grep -q 'RELEASE_TAG = "beta"' "$f"
           ! grep -q 'RELEASE_TAG = "latest"' "$f"
 
+      # This channel force-refreshes the rolling beta binary on every run, so
+      # the stable-only binary reminder must stay off: it would compare the
+      # beta binary with the stable asset and offer a downgrade.
+      - name: Disable stable binary update checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=app/src/main/java/com/kpgc/timerroot/BinaryUpdateChecker.java
+          sed -i 's/BINARY_UPDATE_CHECK = true/BINARY_UPDATE_CHECK = false/' "$f"
+          grep -q 'BINARY_UPDATE_CHECK = false' "$f"
+          ! grep -q 'BINARY_UPDATE_CHECK = true' "$f"
+
       - name: Build app
         shell: bash
         run: |

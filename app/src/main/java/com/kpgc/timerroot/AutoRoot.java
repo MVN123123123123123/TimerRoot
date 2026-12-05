@@ -75,9 +75,21 @@ final class AutoRoot {
      * distinguished from the automatic vendor detection.
      */
     static final String KEY_SAMSUNG_MODE = "samsung_mode";
+    /**
+     * Pinned kernel profile ("dirty/x.conf", "samsung/y.conf", or ""), used
+     * when the kernel cannot be identified from uname -r alone.
+     */
+    static final String KEY_PROFILE_OVERRIDE = "profile_override";
     static final int SAMSUNG_AUTO = -1;
     /** Restart the Android userspace once KernelSU is loaded (modules apply). */
     static final String KEY_SOFT_RESTART = "soft_restart";
+    /**
+     * Re-apply `setenforce 0` from su after KernelSU late-loads. KernelSU's
+     * module init forces SELinux back to Enforcing about 0.4s after load,
+     * overwriting the exploit's own write; turning this off leaves whatever
+     * state the kernel and KernelSU settle on alone.
+     */
+    static final String KEY_KEEP_PERMISSIVE = "keep_permissive";
     /** Boot id for which the automatic soft restart was already triggered. */
     static final String KEY_SOFT_RESTART_BOOT = "soft_restart_boot";
     /** Boot id for which the post-restart resume already ran. */
@@ -180,6 +192,31 @@ final class AutoRoot {
     /** Drops the explicit choice and returns to vendor auto-detection. */
     static void useAutoSamsungMode(Context context) {
         prefs(context).edit().remove(KEY_SAMSUNG_MODE).apply();
+    }
+
+    // --------------------------------------------------- kernel profile pin
+
+    /**
+     * The profile the user pinned in Settings, as a path relative to the
+     * service's conf directory ("dirty/x.conf"), or null for automatic
+     * selection. Stored device-protected so the auto-root boot path can read
+     * it before the first unlock, which is when a Samsung or a dirty-kernel
+     * device most needs an explicit pick.
+     */
+    static String profileOverride(Context context) {
+        String name = prefs(context).getString(KEY_PROFILE_OVERRIDE, null);
+        return name == null || name.isEmpty() ? null : name;
+    }
+
+    /** Pins one profile, or clears the pin when {@code name} is null. */
+    static void setProfileOverride(Context context, String name) {
+        android.content.SharedPreferences.Editor edit = prefs(context).edit();
+        if (name == null || name.isEmpty()) {
+            edit.remove(KEY_PROFILE_OVERRIDE);
+        } else {
+            edit.putString(KEY_PROFILE_OVERRIDE, name);
+        }
+        edit.apply();
     }
 
     /** Samsung mode's required manager (diabl0w/KernelSU Samsung build). */
@@ -503,6 +540,20 @@ final class AutoRoot {
 
     static void setSoftRestartEnabled(Context context, boolean enabled) {
         prefs(context).edit().putBoolean(KEY_SOFT_RESTART, enabled).commit();
+    }
+
+    /**
+     * True when SELinux should be switched back to permissive after KernelSU
+     * is loaded. Defaults to on: the exploit's own write is overwritten by
+     * KernelSU's module init, and a permissive kernel is what the shell-domain
+     * root and most root apps expect.
+     */
+    static boolean keepPermissiveEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_KEEP_PERMISSIVE, true);
+    }
+
+    static void setKeepPermissiveEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_KEEP_PERMISSIVE, enabled).commit();
     }
 
     /**

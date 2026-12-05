@@ -498,6 +498,14 @@ public class AutoRootService extends Service {
         if (service == null) {
             return "could not bind the Shizuku user service";
         }
+        /*
+         * A profile the user imported lives only in app storage; the shell
+         * service has to stage a copy where the exploit can open it. Doing it
+         * here, before the run, is the same push the app performs on bind, so
+         * an imported profile survives a reboot even if the app is never
+         * opened again.
+         */
+        ImportedProfile.stage(this, service);
 
         if (PHASE_FAKE.equals(recoverPhase)) {
             /*
@@ -844,7 +852,13 @@ public class AutoRootService extends Service {
                     break;
                 }
                 if (stage.loaded) {
-                    String selinux = keepPermissive(active);
+                    String selinux;
+                    if (AutoRoot.keepPermissiveEnabled(this)) {
+                        selinux = keepPermissive(active);
+                    } else {
+                        selinux = "selinux=" + tail(readSelinuxQuietly(active))
+                                + " (keep permissive off)";
+                    }
                     log("KernelSU active: " + selinux);
                     log(tail(readLogQuietly(active)));
                     return "KernelSU active (" + selinux + ")";
@@ -933,6 +947,23 @@ public class AutoRootService extends Service {
         } catch (Throwable t) {
             return "";
         }
+    }
+
+    /**
+     * The current SELinux mode, taken from the service's own info() report so
+     * the log line after a KernelSU load is meaningful even when the user
+     * turned the permissive re-apply off.
+     */
+    private static String readSelinuxQuietly(IUserService active) {
+        try {
+            for (String line : active.info().split("\n")) {
+                if (line.startsWith("selinux=")) {
+                    return line.substring("selinux=".length()).trim();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "unknown";
     }
 
     /**
@@ -1219,10 +1250,14 @@ public class AutoRootService extends Service {
             userService = holder[0];
             try {
                 // The user service runs as shell and cannot read the app's
-                // device-protected mode preference, so pass it explicitly.
+                // device-protected preferences, so both the mode and the
+                // pinned profile are passed explicitly. The pin matters most
+                // here: at boot, a "-maybe-dirty" kernel has nothing else to
+                // identify it by.
                 userService.setSamsungMode(AutoRoot.isSamsungMode(this));
+                userService.setProfileOverride(AutoRoot.profileOverride(this));
             } catch (Throwable t) {
-                log("setSamsungMode failed: " + t);
+                log("setSamsungMode/setProfileOverride failed: " + t);
             }
             return holder[0];
         } catch (Throwable t) {

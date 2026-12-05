@@ -102,6 +102,10 @@ final class DeviceProbe {
                         + "sha256sum /data/local/tmp/timer 2>/dev/null"));
         sb.append(entry(service, "profiles",
                 "ls -R /data/local/tmp/timer-conf 2>&1 | head -n 60"));
+        sb.append(entry(service, "imported_profiles",
+                "ls -l /data/local/tmp/timer-conf-pushed 2>&1"));
+        sb.append(entry(service, "binary_backups",
+                "ls -l /data/local/tmp/timer-backups 2>&1 | head -n 20"));
         sb.append(entry(service, "ksud", "ls -l /data/local/tmp/w/ksud 2>&1"));
         sb.append("-- environment --\n");
         sb.append(entry(service, "tracing",

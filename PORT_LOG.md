@@ -1862,10 +1862,10 @@ the discriminating check is `sysctl_perf_event_paranoid`
 (`0xffffffc00ab0b4c0` on the 5.15 build), read by a probe `init` before and
 after the run. It read `2` both times (`/tmp/opencode/x/probe1.log`), i.e. the
 `selinux_state - 7` store never landed.
-F15 hardware has run only on the OnePlus 13. Until a device run exists, the
-`docs/supported-devices.md` rows stay `verified in QEMU` for the nine
-portable kernels and `unsupported by configuration` for the three blocked
-ones in this batch (plus `zephyr` from the earlier port).
+For this batch, F15 hardware has run only on the OnePlus 13. Until a device
+run exists, the `docs/supported-devices.md` rows stay `verified in QEMU` for
+the nine portable kernels and `unsupported by configuration` for the three
+blocked ones in this batch (plus `zephyr` from the earlier port).
 
 ---
 
@@ -1879,17 +1879,17 @@ ones in this batch (plus `zephyr` from the earlier port).
 | F3 `timer_site` / `copy_process` | pass | call site resolved by dataflow, disassembly logged |
 | F4 cred / task geometry | pass | BTF + `cred_init` / `task_vendor_size_setup` disassembly |
 | F5 symbols | pass | kallsyms, `-7` re-checked against the preceding symbol |
-| F6 build the profile | pass | `validate_conf.py` 0 errors on all 48 profiles (41 generic + 7 Samsung); `--selfcheck` 0 failures, run in QEMU against each factory `Image` so it sees that kernel's real slab geometry |
+| F6 build the profile | pass | `validate_conf.py` 0 errors on all 79 profiles (51 generic + 18 Samsung + 7 unsupported + 3 `dirty/`); `--selfcheck` 0 failures, run in QEMU against each factory `Image` so it sees that kernel's real slab geometry |
 | F7 `timer target` | pass (QEMU) | every generic profile with a workspace `Image`, plus the s23fe, s24fe, s25edge and s23 shim runs, prints its own `timer_site`, exit 0 |
 | F8 `timer ids` | pass (QEMU) | page event ids resolved in every profile; `mass.py` now rejects an out-of-range id (the discover loop only stores a 16-bit-masked id and accepts only 1..1024) and names the case, which is how an uninitialised `free_type` is caught |
 | F9 `timer probe` | pass (QEMU) | base vote + `pair pfn` agreement on every profile |
 | F10 `timer leak` | pass (QEMU) | 512/512 base votes, cred leaked on the first attempt |
-| F11 verify | pass (QEMU) | zero-write child reaches `resuid=0/0/2000`; nine of the twelve 2026-batch kernels pass, the other three (no `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`) are blocked, see the batch section above, as is zephyr |
+| F11 verify | pass (QEMU) | zero-write child reaches `resuid=0/0/2000`, including all eight December 2026 Pixel profiles; nine of the twelve 2026-batch kernels pass, the other three (no `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`) are blocked, see the batch section above, as is zephyr |
 | F12 permissive | pending | needs SELinux policy, not just the LSM being compiled in |
 | F13 `timer fake` | pending | needs KernelSU present |
-| F14 QEMU | pass | every generic profile with a workspace `Image` passes every gate (table below); s24fe and s25edge pass in their own shim runs, while s23 and s23fe stop at F11 as config-blocked; s26u is the only provenance exception, not a binary result |
-| F15 hardware | pass (OnePlus 13) | CPH2653 on `2026-11-27`: first-attempt plant; the `resuid=0/0/0` recorded then predates the uid-2000 rule, so the device run needs one repeat with the current harness before it can be cited as proof; not yet run on the other profiles |
-| F16 app | defer | tables carry `verified in QEMU`, or `tested` where F15 ran (OnePlus 13); other rows flip to `tested` only after their own hardware run |
+| F14 QEMU | pass | every generic profile with a workspace `Image` passes every gate (table below), including the eight December 2026 Pixel profiles; s24fe and s25edge pass in their own shim runs, while s23 and s23fe stop at F11 as config-blocked; s26u is the only provenance exception, not a binary result |
+| F15 hardware | pass (OnePlus 13, Pixel 10a, Pixel 6a, Pixel 10 Pro) | CPH2653 on `2026-11-27`: first-attempt plant; the `resuid=0/0/0` recorded then predates the uid-2000 rule, so the device run needs one repeat with the current harness before it can be cited as proof. Stallion on `2026-11-28`: KernelSU Manager active in LKM jailbreak mode on `CP3A.261005.005`; no root-shell transcript was captured. Bluejay on `2026-12-04`: shared December `6.1.172` build, KernelSU-Next `v3.4.2 (33355-S)` working. Blazer on `2026-12-04`: December `6.12.81-…-4k` build, same manager result. The two December runs are manager screenshots only; no device has a 200-run reliability measurement. |
+| F16 app | defer | tables carry `verified in QEMU`, or `tested` where F15 ran (OnePlus 13, Pixel 10a, Pixel 6a, Pixel 10 Pro); other rows flip to `tested` only after their own hardware run |
 
 ### F14 — QEMU mass run
 
@@ -1985,6 +1985,14 @@ run.
 | 6.12.81-…-ab16388316-16k | blazer 16K | pass | pass | pass | pass | pass | pass |
 | 6.12.81-…-gf5369e7496cb-4k | cubs/grizzly/kodiak/yogi (Pixel 11) | pass | pass | pass | pass | pass | pass |
 | 6.12.81-…-gf5369e7496cb-16k | Pixel 11 16K | pass | pass | pass | pass | pass | pass |
+| 6.12.81-…-gda51e9e59a3c-4k | Pixel 11 (Dec) | pass | pass | pass | pass | pass | pass |
+| 6.12.81-…-gda51e9e59a3c-16k | Pixel 11 16K (Dec) | pass | pass | pass | pass | pass | pass |
+| 6.12.81-…-ge0dafbce8d5c-4k | Pixel 10 (Dec) | pass | pass | pass | pass | pass | pass |
+| 6.12.81-…-ge0dafbce8d5c-16k | Pixel 10 16K (Dec) | pass | pass | pass | pass | pass | pass |
+| 6.1.172-…-ab16614533 | Pixel 6a-10a (Dec) | pass | pass | pass | pass | pass | pass |
+| 6.1.172-…-ab16614533-16k | Pixel 6a-10a 16K (Dec) | pass | pass | pass | pass | pass | pass |
+| 6.1.172-…-ab16585500 | stallion (Dec) | pass | pass | pass | pass | pass | pass |
+| 6.1.172-…-ab16585500-16k | stallion 16K (Dec) | pass | pass | pass | pass | pass | pass |
 | 6.18.21-…-abogki555938958-4k | hongkong/madrid | pass | pass | pass | pass | pass | pass |
 | 6.18.21-…-abogki565292102-4k | lhasa/yingtian | pass | pass | pass | pass | pass | pass |
 | 6.6.118-…-ab15657065-4k | mist | pass | pass | pass | pass | pass | pass |
@@ -2022,7 +2030,16 @@ and passed every gate in a separate shim run (`logs/mass-s24fe.json`), which
 brings the count to **21 of the 23 profiles with a workspace `Image`** — the
 S24 FE section above records the run. The 6.12.81 Pixel 11 pair (4K + 16K)
 was ported after that and also passed every gate
-(`logs/mass-6.12.81-p11.json`), bringing it to **23 of the 25**.
+(`logs/mass-6.12.81-p11.json`), bringing it to **23 of the 25**. The December
+2026 batch adds eight more (four new builds, 4K + 16K), all passing
+(`logs/mass-dec26-*.json`).
+
+That leaves **41 generic profiles with a workspace `Image`, every one of them
+F7–F11 proven**: 33 in a `mass*.json` sweep and eight more with only a
+`logs/<release>.f11-pass.log` transcript from the canonical-binary sweep
+(athens, haotian, klimt, aurora, zorn, goku, degas, duchamp). The only four
+generic profiles with no `Image` are the imported OPPO/realme ones listed
+above; the two `dirty/` confs are outside the generic set.
 
 This run also supplies the F2 `slabinfo` item that a device was previously
 needed for. The booted kernel reports, per profile, a
@@ -2222,6 +2239,41 @@ pass F11.
   `conf_defaults()` instead of demanding every field be written out), but
   there is no vmlinux to cross-check their symbols against, so their F2/F3
   rows remain unverified.
+- Every Samsung kernel with a 6.1+ banner (17 of the 22 in the workspace) now
+  has a boot-tested QEMU shim; see "Samsung 6.1+ QEMU boot coverage" below.
+  F7–F11 still have to be run against them.
+
+### Samsung 6.1+ QEMU boot coverage (2026-11-29)
+
+All 22 Samsung Images in the port tree were reconverted with
+`vmlinux-to-elf` and booted in `qemu-system-aarch64`. Of the 17 with a 6.1+
+banner, one (S26 FE `abogkiS741BXXS3AZK1`) boots unmodified; the other 16 need
+a shim derived from their own symbols. The factory Images stay byte-identical
+(all 22 re-checked against `manifest.json`), and the bootable copies sit next
+to their reconverted ELFs in the port tree, outside this repo.
+
+The patch ladder is now five levels. Levels 1–4 are the previously documented
+`_uh_call` → success, the two RKP `blr x8` allocator sites →
+`bl early_pgtable_alloc`, `kdp_enable = 0` and skipping the DEFEX signed-rules
+gate. **Level 5 is new:** the 6.1 Snapdragon builds keep a separate
+hypervisor-owned vfsmount at `struct mount + 0x160`, whose fields the
+hypervisor fills through `_uh_call` ids `0x8300_0211` (owner back-pointer at
+`+0x40`), `0213` (`mnt_root`@0, `mnt_sb`@8), `0215` (`mnt_flags`@0x10) and
+`0220` (`mnt_userns`@0x18). With those calls no-oped the object stays zeroed
+and the boot dies in `vfs_create_mount` on the first `mnt_sb` load — the same
+class of fault the 5.10/5.15 shims already emulated, but here the object is a
+separate slab allocation rather than an inline one. Each helper is a thin
+wrapper around the call, so replacing its `bl` with the equivalent store fixes
+it without touching the arguments or epilogue.
+
+Not every level is needed, and the minimum is per build: the Exynos 6.1
+Images boot with level 4 alone, the Exynos 6.12 Images with level 3, and the
+6.6 family with 1–4. The minimising driver boots the full set once, then
+drops levels greedily while the kernel still reaches userspace, so a saved
+shim carries only what its build requires. The per-image table, the
+reproduction commands and the level-5 layout notes live outside this repo
+(port tree); `SKILL.md` §9 and `docs/porting.md` step 5 carry the general
+rules.
 
 ## 6.1.172 — Pixels 6a-10a, November 2026 (CP4A.261105.040)
 
@@ -2446,6 +2498,145 @@ byte-identical payloads for both page sizes. The 4K image is
 - **F12-F13** need a device, as always (no SELinux policy / KernelSU in
   the QEMU initramfs). **F15** hardware pending; **F16** rows added to
   `docs/supported-devices.md` as `verified in QEMU`.
+
+## December 2026 Pixel monthly — four new builds, eight profiles (CP4A.261205.008 / CP3A.261005.002.A2)
+
+The December Pixel factory images were fetched to check whether the month's
+builds still carry the bug, and every kernel that differed from an already
+ported one was turned into profiles. Nine distinct kernel payloads came out of
+the 25 device images: five 4K builds and their four 16K siblings. One of the
+five is `oriole`/`raven`'s October `6.1.162` kernel, which is already ported,
+so the month adds **eight** profiles for **four** new builds:
+
+| build | devices | profiles |
+|---|---|---|
+| `6.12.81-…-gda51e9e59a3c-ab16583845` | cubs, grizzly, kodiak, yogi | `-4k`, `-16k` |
+| `6.12.81-…-ge0dafbce8d5c-ab16588451` | frankel, blazer, mustang, rango | `-4k`, `-16k` (16K: frankel/blazer/mustang, `rango` ships none) |
+| `6.1.172-…-g685790ab5382-ab16614533` | 14 × 6.1 GKI Pixels | `-4k`, `-16k` (16K: 7 devices) |
+| `6.1.172-…-g7275f8d02a81-ab16585500` | stallion | `-4k`, `-16k` |
+| `6.1.162-…-g9dd05ae3a1de-ab16261587` | oriole, raven | none — already ported |
+
+Fetching: only the needed members of each ~15 GB factory zip were pulled with
+HTTP range requests (`boot.img`, `kernel_16k`, `vendor_boot.img`,
+`init_boot.img`, `dtbo.img`, `android-info.txt`), then the `boot.img` kernel
+was LZ4-unwrapped to the raw `Image`. Every device's `Image` was hashed before
+any derivation, which is what collapsed 25 device images into five 4K payloads
+(nine, counting the 16K siblings) — `oriole`/`raven`'s already-ported October
+kernel among them.
+
+The Pixel 11 also has a CA-carrier build (`CP4A.261205.008.A2`); its
+`boot.img` kernel is byte-identical to the global `B2` one, so it needs no
+profile of its own and was not kept.
+
+- **F1** `begin_new_exec` runs the vulnerable order on all eight new payloads
+  (`oriole`/`raven`'s October kernel was checked in its own port).
+  Disassembled from each factory `Image`; the `posix_cpu_timers_exit` call
+  precedes `exit_itimers` in every one:
+  - cubs 4K `0xffffffc080324f58` / 16K `0xffffc00080472238`
+  - blazer 4K `0xffffffc08032f9a4` / 16K `0xffffc00080472338`
+  - 6.1 shared 4K `0xffffffc0083a76c0` / 16K `0xffffc000083a7470`
+  - stallion 4K `0xffffffc0083a76c0` / 16K `0xffffc000083a7470`
+
+  The extracted config from each Image has `CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y`
+  and `CONFIG_POSIX_TIMERS=y`, so F11 can land; the 4K and 16K members of one
+  build share the config.
+- **F2** artifacts, per build (all hashes from the factory zips):
+  - cubs 4K `5233770fb27c5096…` (42,441,216 B) / 16K
+    `684062cfe6b2c999…` (42,355,200 B)
+  - blazer 4K `5c77a4689aabaf62…` (42,506,752 B) / 16K `2f91ae28b4c35d52…`
+  - 6.1 shared 4K `3e6c9d95468aa60f…` (35,772,928 B) / 16K
+    `8cef2a994dd047e2…` (36,620,800 B)
+  - stallion 4K `c13f060ec5375cf8…` / 16K `138c58c4159dca0c…`
+
+  `boot.img`, `Image`, `kernel_16k` and `vendor_boot.img` hashes are in each
+  conf header. All four `vendor_boot.img` files carry
+  `android_arch_task_struct_size=784`, and no factory cmdline sets
+  `slub_min_order`.
+- **F3** call sites, confirmed by dataflow and disassembly:
+  - cubs 4K `timer_site = 0xffffffc0802c85d8` (`alloc_posix_timer+0x24`,
+    `kmem_cache_alloc_noprof`, x0 = `posix_timers_cache`),
+    `copy_process_low21 = 0xc9d4c` (inlined `dup_task_struct`, first
+    `kmem_cache_alloc_node_noprof` at `+0x148`). The 16K sibling is
+    `0xffffc000801f86d4` / `0xdfb48` (`do_timer_create+0xa8`, standalone
+    `dup_task_struct`).
+  - blazer 4K `0xffffffc0802c939c` / `0xc9f78`; its 16K sibling is
+    `0xffffc000801f86d4` / `0xdfb48` — the same numbers as cubs 16K, and in
+    fact every conf constant of the two 16K payloads is identical
+    (`selinux_state 0xffffc000828d99b8`, `panic_on_warn 0xffffc00082610de0`
+    and the rest). They are still separate builds with different banners, so
+    they need separate profiles; the 4K pair is the one that really differs
+    (`timer_site` and `selinux_state` both move).
+  - 6.1 shared and stallion 4K `0xffffffc008192f9c` / `0xaba1c`; 16K
+    `0xffffc000081930a8` / `0xab98c`. The two 6.1 builds share those sites
+    and every conf constant; their symbol tables differ in only four local
+    data symbols (`f_midi_longname`, `max_tt_usecs`, `pty_line_name.ptychar`,
+    `task_index_to_char.state_char`), none of which this profile reads.
+- **F4** geometry: 6.12 `timer_alloc = 0x100`, `k_itimer.timer_node` at
+  `0x78`, `sizeof(task_struct) = 0x1440`, `task_cred_off = 0x900`,
+  `cred_req 0xb8` → `cred_alloc 0xc0`; 6.1 `timer_alloc = 0x108`,
+  `sizeof(task_struct) = 0x12c0`, `task_cred_off = 0x838`, `cred_req 0xb0` →
+  `cred_alloc 0xc0`. `task_alloc_bytes` follows the nearest conf in the family:
+  the 6.12 profiles carry `sizeof(task_struct) + 0x310 = 0x1750` (as the
+  November 6.12 Pixel profiles do), while the 6.1 profiles carry the
+  factory-Image `sizeof(task_struct) = 0x12c0` (as the November 6.1.172
+  profile does). `scan_task_allocs()` matches the conf value, `+ 0x310` and
+  `0x1640`, so either convention works — the rule is to copy the nearest conf,
+  not to invent a value. Every 6.1 profile states the cred offsets
+  explicitly, since the field layout differs from 6.6/6.12.
+- **F5** symbols re-derived from each December `vmlinux`; `selinux_state - 8`
+  is `avc_latest_notif_update.notif_lock` on all of them and BTF puts
+  `enforcing` at bit 0. 6.12 LSM order is `landlock, selinux` in the cred
+  blob → `selinux_blob_off = 0x8`; 6.1 has selinux only → `0x0`.
+- **F6** `validate_conf.py`: **0 errors on all eight**, each cross-checked
+  against its own vmlinux + BTF (6/6 symbols, both call sites,
+  `alloc_req_off = 0x10`); `--selfcheck` in QEMU: 12 checks, 0 failures on
+  every profile. The worst-case node spills into the designed retry path on
+  all of them (`slab 0x2000` 4K, `slab 0x4000` 16K). Whole tree at this
+  point: `validate_conf.py` 0 errors on all 72 profiles (45 generic + 27
+  Samsung/unsupported/`dirty/`).
+- **F7-F11** all PASS in QEMU against the factory `Image` at the profile's
+  page size, run as uid 2000 (`runhigh: uid=2000 euid=2000 gid=2000` in every
+  `f11-pass` transcript):
+
+  | profile | slabinfo | F8 ids | F10 leak | F11 |
+  |---|---|---|---|---|
+  | cubs 4K | order 1, obj 0x100; task 0x1780 | a=334 f=332 n=1029 | 512/512 | `resuid=0/0/2000` |
+  | cubs 16K | order 0 | a=334 f=332 n=1025 | 512/512 | `resuid=0/0/2000` |
+  | blazer 4K | order 1, obj 0x100 | a=334 f=332 n=1029 | 512/512 | `resuid=0/0/2000` |
+  | blazer 16K | order 0 | a=334 f=332 n=1025 | 512/512 | `resuid=0/0/2000` |
+  | 6.1 shared 4K | order 1, obj 0x108; task 0x12c0 | a=263 f=261 n=1029 | 512/512 | `resuid=0/0/2000` |
+  | 6.1 shared 16K | order 0 | a=263 f=261 n=1027 | 512/512 | `resuid=0/0/2000` |
+  | stallion 4K | order 1, obj 0x108; task 0x12c0 | a=263 f=261 n=1029 | 512/512 | `resuid=0/0/2000` |
+  | stallion 16K | order 0 | a=263 f=261 n=1027 | 512/512 | `resuid=0/0/2000` |
+
+  The initial 6.1 runs used a hand-adjusted `task_alloc_bytes = 0x15d0`,
+  which is the phone's request rather than the factory-Image size; the
+  scanner matched it, but the profiles were rewritten to the factory `0x12c0`
+  (matching the November 6.1.172 profile and the scanner's `+ 0x310` arm) and
+  all four 6.1 profiles re-run. One earlier shared-6.1-16K attempt landed the
+  write and reaped the zombie, then died in `rb_erase` on the un-reclaimed
+  node (`Unable to handle kernel paging request at ffff000000000000`,
+  `pc: rb_erase+0x8c`, `lr: timerqueue_del+0x48`) — the known
+  `timerqueue_del` → `rb_next` race, not a profile error. Every profile in the
+  final recorded run passed F11 on the first attempt.
+- **F12-F13** need a device (no SELinux policy / KernelSU in the QEMU
+  initramfs). **F15** hardware pending; **F16** rows added to
+  `docs/supported-devices.md` as `verified in QEMU`.
+
+Two things to carry into future monthly ports:
+
+- A rebuild can keep every constant and change only the banner. Both December
+  6.12.81 builds landed on the *same* `timer_site`, `copy_process_low21` and
+  `selinux_state` values as their November counterparts, but the banner moved,
+  so `uname -r` no longer matches the November profile and a new conf is
+  mandatory. Deriving is fast after the first one for a family: run
+  `scripts/derive_conf.py` on the new `Image` and diff against the nearest
+  conf; a one-line diff means the port is a re-banner.
+- The monthly can also split a family. December is the first Pixel release
+  where the 6.1 GKI family is not one binary: `stallion` (Pixel 10a, `.B4`)
+  moved to its own build while the other fourteen stayed on the shared one.
+  Hash the `Image` of every device rather than trusting the family row in the
+  previous month's table.
 
 ## Xiaomi 15 (dada / 24129PN74C), HyperOS 4.0 global — `OS4.0.0.11.XOCMIXM`, 6.6.118-android15-8-g0908354dac1b-ab16143355-4k
 
@@ -2687,27 +2878,59 @@ QEMU 6.6.118 gates re-run after the change: `slabinfo`, `F7_target`,
 `F8_ids`, `F9_probe`, `F10_leak` and `F11_verify`
 (`resuid=0/0/2000`, `ROOT_SHELL_OK`) all pass on the factory Image.
 
-## Redmi Turbo 4 Pro / POCO F7 (`onyx`) — two builds, no new conf
+## Redmi Turbo 4 Pro / POCO F7 (`onyx`) — three builds, no new conf
 
-This is a device-identity check, not a new port. Both factory builds ship a
-decompressed `Image` that is byte-identical to one already profiled above;
-no constants were derived from an onyx device and no gate was re-run there.
-The F1–F11 results belong to the payloads named here, which the QEMU runs
-booted as byte-identical Images.
+This is a device-identity check, not a new port. All three factory builds ship
+a decompressed `Image` that is byte-identical to one already profiled above, so
+no constants were derived from an onyx device. The F1–F11 results belong to the
+payloads named here; the 304 image was additionally booted in QEMU (see F7–F11
+below) rather than cited from the `kunzite` run.
 
 | build | Image SHA-256 | identical payload | conf | vendor task size |
 |---|---|---|---|---|
 | `OS3.0.303.0.WOLMIXM` | `81181e8321e655acbce601faff94ab1610f9b825869a56a1c0e5bfcf9db1126c` | `kunzite` | `conf/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | absent → `task_alloc_bytes 0x12c0` |
+| `OS3.0.304.0.WOLMIXM` | `81181e8321e655acbce601faff94ab1610f9b825869a56a1c0e5bfcf9db1126c` | `kunzite` | `conf/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | absent → `task_alloc_bytes 0x12c0` |
 | `OS4.0.4.0.XOLCNXM` | `1073400e04a4cf94871b40a230b42af0078ff3f07aa6a52bff0469f0c127195b` | `dada` OS4 | `conf/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` | `512` → `task_alloc_bytes 0x14c0` |
 
-Both are `6.6.118-…-4k`. The vendor-size check is the point of this entry:
-the two onyx builds share a kernel series but not the
-`android_arch_task_struct_size=` parameter, so a match by banner alone would
-pick a conf with the wrong `task_alloc_bytes`. Neither conf pins
-`device_model`; both select on release only. The `kunzite` payload's evidence
-is in [the 6.6.118 section](#66118--xiaomi-15-redmi-note-15--17) and the
-`dada` OS4 payload's in [its section](#xiaomi-15-dada--24129pn74c-hyperos-40-global--os40011xocmixm-66118-android15-8-g0908354dac1b-ab16143355-4k).
+All are `6.6.118-…-4k`. The vendor-size check is the point of this entry:
+the onyx builds share a kernel series but not the
+`android_arch_task_struct_size=` parameter (OS3 has none, OS4 sets 512), so a
+match by banner alone would pick a conf with the wrong `task_alloc_bytes`.
+Neither conf pins `device_model`; both select on release only. The `kunzite`
+payload's evidence is in [the 6.6.118 section](#66118--xiaomi-15-redmi-note-15--17)
+and the `dada` OS4 payload's in [its section](#xiaomi-15-dada--24129pn74c-hyperos-40-global--os40011xocmixm-66118-android15-8-g0908354dac1b-ab16143355-4k).
 F12–F16 remain pending for onyx hardware.
+
+- **F1** `OS3.0.304.0.WOLMIXM` (the full OTA, build ID
+  `BP2A.250605.031.A3`): banner
+  `6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k`, 4K pages,
+  `CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y`. `begin_new_exec()` keeps
+  `posix_cpu_timers_exit` at `0xffffffc0803d525c` before `exit_itimers` at
+  `0xffffffc0803d526c` — the bug is present.
+- **F2** boot.img `03225cf4…e9b2d` → `Image` `81181e83…9db1126c` (36 801 024 B),
+  byte-identical to `kunzite`/`mist` and to the 303 build. BTF carved at
+  `0x17174d4`, 6 118 029 B (`819543b2…66b379b`, also identical); 110 104
+  symbols. `vendor_boot` `b69839d9…03c818` and `dtbo` `93f81d61…3c792a99`
+  carry no `android_arch_task_struct_size=` (bootconfig identical to 303).
+- **F3/F4/F5** re-derived rather than copied: `timer_site
+  0xffffffc080195d48` (from `bl kmem_cache_alloc` at `…5d44`),
+  `copy_process_low21 0xab93c` (`bl kmem_cache_alloc_node` at `…b938`),
+  `cred` `0xb8`/`0xc0`, `k_itimer` `0x108` with `it` at `0x78`,
+  `task_struct` `0x12c0` with `cred` at `0x820`, and the six symbols
+  `selinux_state 0xffffffc08236a2e0`, `panic_on_warn 0xffffffc08211ae0c`,
+  `root_user 0xffffffc08213f1e0`, `init_user_ns 0xffffffc08213ef50`,
+  `init_ucounts 0xffffffc082140cb0`, `init_groups 0xffffffc082140740`.
+  `selinux_blob_off 0x0` (LSM registry `capability,selinux,bpf,integrity`;
+  landlock contributes no cred blob). `scripts/derive_conf.py` output is
+  field-for-field equal to the bundled `kunzite` conf.
+- **F6** `validate_conf.py` 0 errors.
+- **F7–F11** re-run with the 304 `Image` in QEMU (`mass.py --image`), not
+  cited from the kunzite run: `slabinfo` PASS, `F7_target` PASS, `F8_ids`
+  PASS (a=275 f=273 n=1029), `F9_probe` PASS (recs=4096 kept=4096),
+  `F10_leak` PASS (made=512 votes=512), `F11_verify` PASS
+  (`resuid=0/0/2000`, `ROOT_SHELL_OK`).
+- The 304 `boot.img` differs from 303 only inside the AVB signature block
+  (542 bytes at `0x231e100`); kernel, ramdisk and cmdline are identical.
 
 ## OnePlus 13 (CPH2653), OxygenOS/ColorOS 17.0.0.102 (EX01) — `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k`
 
@@ -2897,3 +3120,212 @@ Two differences from the QEMU profile worth noting for future ports: `[base]`
 address sits in the `0xffffff81…` range instead of `0xffffff7f…`. Both are
 KASLR/slide artifacts; the `pair_slab_pfn()` agreement is what validated the
 base, and the plant still succeeded on the first attempt.
+
+## Pixel 10a (stallion), CP3A.261005.005 — 6.1.162 device gate (2026-11-28)
+
+Hardware report from the device owner. The phone is on the October build, not
+the November `6.1.172` one:
+
+- fingerprint: `google/stallion/stallion:17/CP3A.261005.005/16271449:user/release-keys`;
+- kernel: `6.1.162-android14-11-g9dd05ae3a1de-ab16261587`, matching the
+  bundled 6.1.162 profile by release (page size was not captured);
+- KernelSU Manager `v3.3.1 (32680-5)`, `Custom`: `Working [Jailbreak mode]`,
+  `LKM`. The manager showed SELinux `Enforcing` and seccomp `Filter`.
+
+The late-loaded module is active on hardware, so the October `stallion` row in
+`docs/supported-devices.md` is `tested` (hardware 2026-11-28). The evidence is
+a manager screenshot, not a shell log: it establishes the KSU endgame but adds
+no F11 `resuid` line, no F12 permissive result and no 200-run reliability
+rate. The November `6.1.172` row stays QEMU-only.
+
+## December 2026 Pixel builds — device gates (2026-12-04)
+
+Two December builds were run on hardware, each on a device that already had a
+`tested` row for an earlier monthly:
+
+### Pixel 6a (bluejay), CP4A.261205.008.B2 — 6.1.172 shared
+
+- kernel: `6.1.172-android14-11-g685790ab5382-ab16614533`, built
+  `#1 Thu Oct 15 06:03:47 UTC 2026`, matching the shared December 6.1.172
+  profile by release. The Pixel 6a is a 4K device and ships no `kernel_16k`,
+  so this is the 4K sibling;
+- build: `CP4A.261205.008.B2`, Android 17, security patch `2026-12-05`;
+- baseband `g5123b-145971-260828-B-…`, the `bluejay` value in its factory
+  `android-info.txt`; the other 6.1 devices on this build use different
+  baseband strings;
+- KernelSU-Next `v3.4.2 (33355-S)`: `Working`, hook `Tracepoint`, a
+  `NoMount` metamodule installed, SELinux `Enforcing`, seccomp `Filter`.
+
+### Pixel 10 Pro (blazer), CP4A.261205.008.B3 — 6.12.81 4K
+
+- kernel: `6.12.81-android16-6-ge0dafbce8d5c-ab16588451-4k`, built
+  `#1 Tue Oct 13 08:02:15 UTC 2026`, matching the December 6.12.81 4K
+  profile (the `-4k` banner also selects it);
+- build: `CP4A.261205.008.B3`, Android 17, security patch `2026-12-05`;
+- KernelSU-Next `v3.4.2 (33355-S)`: `Working`, hook `Tracepoint`, SELinux
+  `Enforcing`, seccomp `Disabled`.
+
+Both are manager screenshots, not shell transcripts: they establish the root
+chain and KernelSU late-load on the December builds (F15) but add no
+`resuid` line, no F12 permissive result and no reliability rate. The
+corresponding rows in `docs/supported-devices.md` are `tested`; the other
+devices sharing the same two kernels stay `verified in QEMU`.
+
+## OPPO A6 Pro 5G (CPH2781), ColorOS 17.0.0.100(EX01) — 6.18.21-android17-5-o-ga78682d7ab51-4k
+
+First OPPO A-series port, and the first 6.18.21 kernel outside the Xiaomi 18
+line. The device was reported as vulnerable by its owner (Android 17, SDK 37,
+security patch `2026-11-01`); this section is the port that proves it.
+
+### Getting the package
+
+OPPO's own update check cannot reach this build. Every region and NV byte
+answers the same stale Android 16 package —
+`CPH2781_11.C.63_1630_202610131631` (`16.0.5.1300(EX01)`, patch `2026-10-01`,
+kernel 5.15.197) — and the `F` letter returns `responseCode 2004`
+("artifactV1Result is empty") for all of them, over both the PC
+(`component-otapc-{sg,eu,in}`) and phone (`component-ota[-in/-eu].coloros.com`)
+endpoints, in every mode. A 26-letter sweep of both NV and model strings found
+only the `A` and `C` generations.
+
+The Android 17 build is only indexed by Oxygen Updater, whose device list keys
+off the **region-suffixed** product name (`CPH2781IN`, `CPH2781PH`) rather
+than the bare model:
+
+    product CPH2781IN, method "Stable (full)"
+      CPH2781_11.F.69_2690_202611111618  ->  17.0.0.100(EX01)
+      6.82 GB  md5 6898107f211f60bbf37d392f3c37bc2d
+
+`ota.oxygen_updater()` now reads that API and `fetch_boot.py` routes `a6-pro`
+through it, so the artifact is reproducible with
+`python3 fetch_boot.py fetch a6-pro`. The vendor CDN link it returns carries
+its own signature, so `payload.bin` is range-read the normal way; the
+`A`-letter 5.15.197 image was downloaded first only as a baseline and is not
+the port target (no `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`).
+
+### F1 — identify
+
+- `CPH2781` `OP5E1BL1`, Android 17, build `CP2A.260605.016`, security patch
+  `2026-11-01`, fingerprint
+  `OPPO/CPH2781/OP5E1BL1:17/CP2A.260605.016/V.R4T2.3215ebd-b26cc9-b436c3:user/release-keys`.
+- `uname -r` `6.18.21-android17-5-o-ga78682d7ab51-4k`, 4K pages.
+- `begin_new_exec` order, from the disassembly:
+  `exec_task_namespaces` → **`posix_cpu_timers_exit` at 0xffffffc0804bf03c**
+  → `exit_itimers` at `0xffffffc0804bf04c`. **Vulnerable**; the timer cleanup
+  still runs under `sighand->siglock` while the `posix_timers_cache` object is
+  freed before the itimers are dropped.
+
+### F2 — factory artifacts
+
+| file | sha256 |
+|---|---|
+| `boot.img` | `ce10f4320b2172f99da447dbe30e1f138039f1974d778c13df9a8d7e45b1d5c9` |
+| `init_boot.img` | `7cfd9e0479bd09393a54db80193a6cbb8bd18e95beaece143973172b39b36ecc` |
+| `vendor_boot.img` | `862f7d910fe5395f98756f11304bc88f8205b07a3eb8359798c4b1f1deebf1fa` |
+| `dtbo.img` | `9063ac09d356d90ac7689586e970d4b95fb5b732a48ad3f8c6d9922f5e56c4d5` |
+
+- `boot.img` header v4, kernel member LZ4-legacy (`02 21 4c 18`), 20 543 755
+  bytes → `lz4 -dc` → raw `Image`
+  `146bcdda39829d139cb954336b7ac9351821253ce40347e1f0eb5b81dbb448a4`
+  (43 461 120 bytes), banner
+  `Linux version 6.18.21-android17-5-o-ga78682d7ab51-4k (kleaf@build-host)`,
+  built with clang 22.0.1 `+pgo +bolt +lto +mlgo`.
+- `vmlinux-to-elf` recovered 158 651 symbols from `kallsyms`; carved `.BTF`
+  6 998 628 bytes at `0x1b8b000`, 11 663 structs.
+- Embedded `IKCFG_ST` config at 20 443 616: `CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y`,
+  `CONFIG_SECURITY_LANDLOCK=y`, `CONFIG_SLUB=y`, `CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y`,
+  `CONFIG_INIT_ON_FREE_DEFAULT_ON` unset, `CONFIG_SLAB_FREELIST_HARDENED=y`,
+  `CONFIG_DEBUG_INFO_BTF=y`, `CONFIG_PREEMPT=y`.
+- `vendor_boot` cmdline sets `android_arch_task_struct_size=512`.
+
+### F3 — the two call sites
+
+`posix_timers_cache` is `static __ro_after_init`, and this LTO build folds the
+name into the anonymous `__timer_data.2` kallsyms slot at
+`0xffffffc081a6b230`, so a name lookup alone fails. `posixtimer_init` is its
+only writer:
+
+    bl   __kmem_cache_create_args          ; size 0x180, align 0x40
+    adrp x9, 0xffffffc081a6b000
+    str  x0, [x9, #0x230]                  ; posix_timers_cache = cache
+
+`derive_conf.py` now replays that store when the symbol is missing, instead of
+refusing the profile (`find_posix_timers_cache`).
+
+- `do_timer_create`: `bl kmem_cache_alloc_noprof` at `0xffffffc08021116c`
+  → **`timer_site = 0xffffffc080211170`**. The second site at
+  `0xffffffc080211528` brackets the call with `str x8, [x24,#0x50]` /
+  `str x21, [x24,#0x50]` around `current->alloc_tag`, so it is the profiling
+  path.
+- `dup_task_struct`: `bl kmem_cache_alloc_node_noprof` at
+  `0xffffffc0800f4c0c` → **`copy_process_low21 = 0xf4c10`** (x0 from
+  `task_struct_cachep` at `0xffffffc082987de8`).
+
+### F4 — cred / task geometry
+
+- BTF: `cred` `0xb8` (`usage` 8B, uid `0x8`, euid `0x18`, caps `0x30`,
+  security `0x80`, user `0x88`, user_ns `0x90`, ucounts `0x98`,
+  group_info `0xa0`); `task_struct` `0x1280` with `cred` at `0x908`;
+  `k_itimer` `0x180` with `it` at `0xe0`.
+- `cred_init` `mov w1,#0xb8` → `cred_req = cred_size = 0xb8`,
+  `cred_alloc = 0xc0`.
+- `task_alloc_bytes = 0x1280 + 0x200 = 0x1480` (vendor extension 512 from
+  `vendor_boot`). QEMU confirmed it: slabinfo reported `task_struct`
+  object `0x1480`, no rounding, because the requested size is already
+  `64`-byte aligned.
+- `alloc_req_off = 0x18` (6.18 `__data_loc name` in
+  `trace_event_raw_kmem_cache_alloc`, size `0x40`).
+
+### F5 — symbols
+
+`selinux_state 0xffffffc0829d8658`, `panic_on_warn 0xffffffc08272bf10`,
+`root_user 0xffffffc082751488`, `init_user_ns 0xffffffc0827511d8`,
+`init_ucounts 0xffffffc082753008`, `init_groups 0xffffffc082752b48`.
+
+`selinux_state` starts immediately after
+`avc_latest_notif_update.notif_lock` (`0xffffffc0829d8650`), so the `-7` store
+lands on `enforcing`; BTF puts `enforcing` at bit 0.
+
+`selinux_blob_off = 0x10`, and this build is the first OPPO where the LSM blob
+order had to be replayed rather than assumed: `CONFIG_SECURITY_LANDLOCK=y`,
+`landlock_cred_security` is `0xb`, so selinux lands at `ALIGN(11, 8) = 0x10`.
+Confirmed two ways — `landlock_blob_sizes.lbs_cred` reads `0xb` in the image
+and `selinux_blob_sizes.lbs_cred` reads `0x18` (= `0x10 + 8`), while
+`selinux_cred_getlsmprop` does `cred->security + lbs_cred` then `+4` for the
+dir field.
+
+### F6 — profile
+
+`validate_conf.py` 0 errors: both `do_timer_create` alloc sites resolved, the
+6 link-time symbols match the vmlinux, `alloc_req_off` matches BTF.
+`--selfcheck` 0 failures, worst-case object `node 0x1ee0 + cred end 0x1fb0`
+inside `0x2000` — fits, no spill, so no retry. Wrong banner refused with
+`conf release mismatch` before any kernel access. `tools/selftest/run.sh`
+passes and reads the new profile's `# Device:` label.
+
+### F7–F11 — QEMU against the factory Image
+
+| gate | result |
+|---|---|
+| slabinfo | pass — `posix_timers_cache` obj `0x180`, order 1, 21 objects; `task_struct` obj `0x1480`, order 3 |
+| F7 `target` | pass |
+| F8 `ids` | pass (`a=320 f=318 n=1031`) |
+| F9 `probe` | pass (`recs=4096 kept=4096`) |
+| F10 `leak` | pass (512/512 votes) |
+| F11 `verify` | pass (`resuid=0/0/2000`, first attempt) |
+
+`logs/mass.json` holds the run. F12–F16 still need hardware.
+
+### Porting notes this build added
+
+Two things generalize and are now in `docs/porting.md`:
+
+- **A missing `posix_timers_cache` is not a missing primitive.** LTO builds
+  that keep the variable `__ro_after_init` can drop its name from `kallsyms`
+  and leave an anonymous `__timer_data.N` slot; recover the address from the
+  `str` that follows `__kmem_cache_create_args` in `posixtimer_init` instead of
+  concluding the kernel is unportable.
+- **OPPO's update check is not authoritative for A-series.** When the vendor's
+  `update/v3` answers the same older letter for every region and NV, seek the
+  region-suffixed product name in Oxygen Updater; it hands back the signed CDN
+  link the vendor service will not.

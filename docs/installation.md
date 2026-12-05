@@ -72,6 +72,10 @@ Both actions:
 2. extract `assets/conf/**.conf` to `/data/local/tmp/timer-conf`;
 3. run `timer target`.
 
+A profile imported in **Settings -> Kernel profile** is not part of that
+directory: it is staged at `/data/local/tmp/timer-conf-pushed`, which the
+install step never wipes, so an app update cannot drop the user's import.
+
 **Prepare binary** is the only action that replaces an already installed
 binary. Every other install path (Install channel, the auto-root boot run)
 refreshes the profiles and keeps the installed `/data/local/tmp/timer` as long
@@ -79,12 +83,35 @@ as it speaks this app's protocol, so a binary fetched with **Download exploit**
 is never replaced by an older copy bundled in the APK. Press **Prepare
 binary** explicitly to go back to the bundled build.
 
+### Binary backups and rollback
+
+Before any install replaces `/data/local/tmp/timer`, the copy being replaced
+is saved under `/data/local/tmp/timer-backups`. The ten newest distinct
+binaries are kept. Byte-identical copies are never stored twice, so repeatedly
+downloading the same build cannot push the other saved copies out.
+
+**Settings -> Binary backups** lists the saved copies with their save time,
+size and SHA-256. **Restore** installs one of them; the current binary is
+saved first, so even a restore can be undone. Restored copies are verified for
+the app protocol and target marker before they are installed. Profiles are not
+changed by a restore.
+
+**Stable builds only**: the daily update check also compares the installed
+binary with the stable release's `timer` asset. When they differ, Home shows a
+**Exploit binary update available** reminder and the Settings update card says
+so. The check only reads the asset hash (downloads it only when GitHub gives
+no digest); it never installs anything or touches the backup list. Dismissing
+the reminder hides it for that exact asset.
+
 **Beta builds only** (`beta-test` channel): the app re-downloads the rolling
 `beta/timer` asset and force-installs it once per app process start, and again
 before each auto-root boot run. This exists because a stale protocol-3 binary
 can otherwise survive an APK update indefinitely. The refresh is silent and
 best effort: a failed download leaves the current binary in place and is
-recorded in the app log and the device debug log. Stable builds keep the
+recorded in the app log and the device debug log. A refresh whose downloaded
+hash matches the installed binary is skipped before it can replace anything
+or consume a backup slot. Beta builds do not run the stable binary reminder,
+because their binary always follows the beta asset. Stable builds keep the
 "newer download wins" behaviour above.
 
 A binary whose target check fails is rejected before anything touches the
@@ -230,13 +257,42 @@ auto-root/restart decisions. **Copy** puts the buffer on the clipboard;
 - **Prepare binary** — install the copy bundled in the APK, replacing whatever
   is at `/data/local/tmp/timer`.
 - **Download exploit** — fetch the latest release binary and install it with
-  the confs.
+  the confs. A byte-identical download is left in place instead of replacing
+  the installed copy.
+- **Binary backups** — the ten newest distinct replaced binaries, with their
+  time, size and SHA-256. **Restore** switches back to one of them and saves
+  the current binary first.
 
 **Device mode**
 
 - **Samsung mode** — force the Samsung DEFEX/KDP chain on or off.
 - **Use automatic detection** — clear the override; Samsung devices select it
   automatically from `Build.MANUFACTURER` / `Build.BRAND`.
+
+**Kernel profile**
+
+The line under the buttons shows what a run will use — the pinned profile, or
+the automatic one — plus this device's kernel and page size and how many
+profiles are published.
+
+- **Choose profile** — pick the profile the exploit uses instead of letting
+  `uname -r` decide. Offers Samsung profiles in Samsung mode and generic +
+  dirty + imported ones otherwise, with each profile's device label, release
+  banner, page size and identity pin. The automatic choice is marked, and a
+  profile whose release or page size does not fit this kernel is marked and
+  cannot be pinned. Choosing one that merely is not the automatic choice asks
+  for confirmation and records the mismatch in the debug log.
+- **Automatic** — clear the pin and return to matching on `uname -r`.
+- **Import profile** — add one `.conf` from storage for a kernel the app does
+  not ship yet. The profile is validated against the fields the exploit
+  requires before it is accepted, kept in device-protected app storage, and
+  staged on each bind and at auto-root boot. It is pinned only after a second
+  tap in the picker, so an import never changes what the next run uses by
+  itself.
+- **Remove import** — delete the imported profile and its staged copy, and
+  clear the pin if it pointed at the import.
+
+See [Profile matching rules](supported-devices.md#profile-matching-rules).
 
 **Auto-root**
 
@@ -269,10 +325,15 @@ auto-root/restart decisions. **Copy** puts the buffer on the clipboard;
 
 **Updates**
 
-- **Check for updates** — check GitHub at most once a day.
+- **Check for updates** — check GitHub at most once a day for the app and, on
+  stable builds, the exploit binary.
 - **Check now** — check immediately.
 - **Open releases** — open the releases page. The app never installs an APK
   by itself.
+- **Exploit binary update reminder** — stable builds only. Home shows a banner
+  when the installed binary's hash differs from the stable `timer` asset; the
+  button runs the normal **Download exploit** action. Beta builds skip this
+  because they refresh the beta asset automatically.
 
 ## Auto-root
 
@@ -413,6 +474,7 @@ the `TIMER_SAMSUNG=1` marker instead of passing `--samsung` to an old build.
 | Card stays **Not connected** | Shizuku stopped or permission denied | Start Shizuku, then **Shizuku** / **Check & grant access** and allow access |
 | App refuses to run / no profile | No `conf/` matches `uname -r` and page size | Check `uname -r`, `getconf PAGESIZE`; add a profile (see [Supported devices](supported-devices.md), [SKILL.md](../SKILL.md)) |
 | **Prepare binary** does nothing useful | APK has no bundled `assets/timer` | Use **Download exploit**, or build the binary and rebuild the app |
+| A new binary broke the exploit | The update changed behaviour or targets the wrong build | **Settings -> Binary backups**, then **Restore** a copy that worked |
 | `rejected: ... not built for this kernel` | Installed binary or profile does not match | Install the correct binary/profile again; do not bypass the target check |
 | `OLD_APP_DETECTED app_protocol=0 required=3` | App is older than the binary | Update the app and install the exploit again |
 | `installed timer is too old for this app` | Old binary survived an app update | Press **Download exploit** (or **Prepare**) again |
