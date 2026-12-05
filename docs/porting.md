@@ -277,6 +277,21 @@ Log the hashes, symbol count and the three slabinfo lines.
   not the model name, is the identity.
 - **Samsung** — the full firmware zip from SamMobile/Frija; the per-model
   folders are listed in `timerroot-port/samsung/MANIFEST.md`.
+- **OPPO / OnePlus** — `timerroot-port/fetch_boot.py`, which asks OPPO's
+  `update/v3` check for the newest letter (`A`/`C`/`F` = Android 15/16/17) and
+  range-reads `payload.bin`. The check is **not authoritative for every
+  model**: an A-series device can answer the same older letter for every
+  region and NV while a newer Android generation is already shipping, and the
+  `F` probe then returns `responseCode 2004` ("artifactV1Result is empty")
+  forever. The OPPO A6 Pro 5G (`CPH2781`) is the worked example — ColorOS 16
+  `CPH2781_11.C.63` was the only thing any region would serve, while ColorOS
+  17 `CPH2781_11.F.69` existed. When that happens, look the device up in
+  Oxygen Updater by its **region-suffixed** product name (`CPH2781IN`,
+  `CPH2781PH` — the API also knows it as OPPO F31 5G in some regions) rather
+  than the bare model, and take the `download_url` from its
+  `mostRecentUpdateData`: it is the vendor CDN object with the signature
+  already attached, so the normal `Ota` range read works.
+  `ota.oxygen_updater()` / `fetch_boot.OXYGEN` do this.
 
 Two checks before deriving anything from a Xiaomi payload:
 
@@ -307,6 +322,25 @@ sequence**, never by symbol name alone.
   `task_struct` allocation from `copy_process()` (or from `dup_task_struct()`
   on kernels where it is a separate function). The exploit searches trace
   records for that 21-bit match.
+
+  Both addresses need the `posix_timers_cache` variable itself, and on an LTO
+  build that name can be gone from `kallsyms`: the variable is
+  `static __ro_after_init`, so the compiler may fold it into an anonymous
+  `__timer_data.N` slot. `nm vmlinux | grep posix_timers_cache` then returns
+  nothing while the primitive is perfectly intact. Do not read that as
+  unportable — recover the address from `posixtimer_init`, its only writer:
+
+  ```asm
+  bl   __kmem_cache_create_args          ; size 0x180, align 0x40
+  adrp x9, <page>
+  str  x0, [x9, #<imm>]                  ; posix_timers_cache = cache
+  ```
+
+  the slot at `x9 + imm`. `derive_conf.py` does this automatically
+  (`find_posix_timers_cache`) when the symbol is absent, and logs
+  `[+] posix_timers_cache recovered from posixtimer_init cache-create store`.
+  Measured on the OPPO A6 Pro 5G 6.18.21 build, where the slot is
+  `__timer_data.2`.
 
 ### 2.2 The six symbols
 

@@ -343,6 +343,22 @@ stores the `kmem_cache_create` return value into. `sitecheck.py` does that
 dataflow and separates the real site from the `current->alloc_tag` profiling
 path (6.12/6.18 have a second `bl` bracketed by alloc-tag swaps — not it).
 
+**That global may have no name.** It is `static __ro_after_init`, and an LTO
+build can fold it into an anonymous `__timer_data.N` kallsyms slot, so
+`nm | grep posix_timers_cache` returns nothing on a kernel whose primitive is
+intact (OPPO A6 Pro 5G, `6.18.21-…-ga78682d7ab51`, slot `__timer_data.2`).
+Recover it from the init function's store instead:
+
+```asm
+bl   __kmem_cache_create_args
+adrp x9, <page>
+str  x0, [x9, #<imm>]        ; posix_timers_cache = cache
+```
+
+`derive_conf.py` does this on its own and logs `[+] posix_timers_cache
+recovered from posixtimer_init cache-create store: 0x…`. Only if that store is
+also absent is the variable genuinely unreachable.
+
 `timer_site` is the **return address** (`bl` + 4): the caller reloads `x0`
 there, and that reload is what the planted fake node sees.
 
@@ -416,8 +432,9 @@ firmware fact — grep the vendor `dtb`/bootconfig in `vendor_boot.img`/
 `dtbo.img`. Known outcomes: many 6.6/6.1 images do not set it (Xiaomi's
 `klimt`/`chagall` 6.6 pair, the Samsung 6.1 kernels), but Xiaomi `haotian`
 6.6.118 does (512); 6.12 sets 512–1024; every late-2026 Pixel family (6.1
-and 6.12) sets 784; 6.18 sets 1024. Read the value, do not infer it from the
-version.
+and 6.12) sets 784; the Xiaomi 6.18.21 18-series sets 1024, while OPPO's
+6.18.21 A6 Pro 5G sets **512** — so 6.18 is not a fixed value either. Read
+it, do not infer it from the version.
 
 `scan_task_allocs()` matches the conf value, the conf value `+ 0x310`, and
 `0x1640` (blazer's padded `task_struct`). The Pixel confs follow two

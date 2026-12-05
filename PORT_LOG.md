@@ -1879,7 +1879,7 @@ blocked ones in this batch (plus `zephyr` from the earlier port).
 | F3 `timer_site` / `copy_process` | pass | call site resolved by dataflow, disassembly logged |
 | F4 cred / task geometry | pass | BTF + `cred_init` / `task_vendor_size_setup` disassembly |
 | F5 symbols | pass | kallsyms, `-7` re-checked against the preceding symbol |
-| F6 build the profile | pass | `validate_conf.py` 0 errors on all 72 profiles (45 generic + 18 Samsung + 7 unsupported + 2 `dirty/`); `--selfcheck` 0 failures, run in QEMU against each factory `Image` so it sees that kernel's real slab geometry |
+| F6 build the profile | pass | `validate_conf.py` 0 errors on all 79 profiles (51 generic + 18 Samsung + 7 unsupported + 3 `dirty/`); `--selfcheck` 0 failures, run in QEMU against each factory `Image` so it sees that kernel's real slab geometry |
 | F7 `timer target` | pass (QEMU) | every generic profile with a workspace `Image`, plus the s23fe, s24fe, s25edge and s23 shim runs, prints its own `timer_site`, exit 0 |
 | F8 `timer ids` | pass (QEMU) | page event ids resolved in every profile; `mass.py` now rejects an out-of-range id (the discover loop only stores a 16-bit-masked id and accepts only 1..1024) and names the case, which is how an uninitialised `free_type` is caught |
 | F9 `timer probe` | pass (QEMU) | base vote + `pair pfn` agreement on every profile |
@@ -3170,3 +3170,162 @@ chain and KernelSU late-load on the December builds (F15) but add no
 `resuid` line, no F12 permissive result and no reliability rate. The
 corresponding rows in `docs/supported-devices.md` are `tested`; the other
 devices sharing the same two kernels stay `verified in QEMU`.
+
+## OPPO A6 Pro 5G (CPH2781), ColorOS 17.0.0.100(EX01) — 6.18.21-android17-5-o-ga78682d7ab51-4k
+
+First OPPO A-series port, and the first 6.18.21 kernel outside the Xiaomi 18
+line. The device was reported as vulnerable by its owner (Android 17, SDK 37,
+security patch `2026-11-01`); this section is the port that proves it.
+
+### Getting the package
+
+OPPO's own update check cannot reach this build. Every region and NV byte
+answers the same stale Android 16 package —
+`CPH2781_11.C.63_1630_202610131631` (`16.0.5.1300(EX01)`, patch `2026-10-01`,
+kernel 5.15.197) — and the `F` letter returns `responseCode 2004`
+("artifactV1Result is empty") for all of them, over both the PC
+(`component-otapc-{sg,eu,in}`) and phone (`component-ota[-in/-eu].coloros.com`)
+endpoints, in every mode. A 26-letter sweep of both NV and model strings found
+only the `A` and `C` generations.
+
+The Android 17 build is only indexed by Oxygen Updater, whose device list keys
+off the **region-suffixed** product name (`CPH2781IN`, `CPH2781PH`) rather
+than the bare model:
+
+    product CPH2781IN, method "Stable (full)"
+      CPH2781_11.F.69_2690_202611111618  ->  17.0.0.100(EX01)
+      6.82 GB  md5 6898107f211f60bbf37d392f3c37bc2d
+
+`ota.oxygen_updater()` now reads that API and `fetch_boot.py` routes `a6-pro`
+through it, so the artifact is reproducible with
+`python3 fetch_boot.py fetch a6-pro`. The vendor CDN link it returns carries
+its own signature, so `payload.bin` is range-read the normal way; the
+`A`-letter 5.15.197 image was downloaded first only as a baseline and is not
+the port target (no `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`).
+
+### F1 — identify
+
+- `CPH2781` `OP5E1BL1`, Android 17, build `CP2A.260605.016`, security patch
+  `2026-11-01`, fingerprint
+  `OPPO/CPH2781/OP5E1BL1:17/CP2A.260605.016/V.R4T2.3215ebd-b26cc9-b436c3:user/release-keys`.
+- `uname -r` `6.18.21-android17-5-o-ga78682d7ab51-4k`, 4K pages.
+- `begin_new_exec` order, from the disassembly:
+  `exec_task_namespaces` → **`posix_cpu_timers_exit` at 0xffffffc0804bf03c**
+  → `exit_itimers` at `0xffffffc0804bf04c`. **Vulnerable**; the timer cleanup
+  still runs under `sighand->siglock` while the `posix_timers_cache` object is
+  freed before the itimers are dropped.
+
+### F2 — factory artifacts
+
+| file | sha256 |
+|---|---|
+| `boot.img` | `ce10f4320b2172f99da447dbe30e1f138039f1974d778c13df9a8d7e45b1d5c9` |
+| `init_boot.img` | `7cfd9e0479bd09393a54db80193a6cbb8bd18e95beaece143973172b39b36ecc` |
+| `vendor_boot.img` | `862f7d910fe5395f98756f11304bc88f8205b07a3eb8359798c4b1f1deebf1fa` |
+| `dtbo.img` | `9063ac09d356d90ac7689586e970d4b95fb5b732a48ad3f8c6d9922f5e56c4d5` |
+
+- `boot.img` header v4, kernel member LZ4-legacy (`02 21 4c 18`), 20 543 755
+  bytes → `lz4 -dc` → raw `Image`
+  `146bcdda39829d139cb954336b7ac9351821253ce40347e1f0eb5b81dbb448a4`
+  (43 461 120 bytes), banner
+  `Linux version 6.18.21-android17-5-o-ga78682d7ab51-4k (kleaf@build-host)`,
+  built with clang 22.0.1 `+pgo +bolt +lto +mlgo`.
+- `vmlinux-to-elf` recovered 158 651 symbols from `kallsyms`; carved `.BTF`
+  6 998 628 bytes at `0x1b8b000`, 11 663 structs.
+- Embedded `IKCFG_ST` config at 20 443 616: `CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y`,
+  `CONFIG_SECURITY_LANDLOCK=y`, `CONFIG_SLUB=y`, `CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y`,
+  `CONFIG_INIT_ON_FREE_DEFAULT_ON` unset, `CONFIG_SLAB_FREELIST_HARDENED=y`,
+  `CONFIG_DEBUG_INFO_BTF=y`, `CONFIG_PREEMPT=y`.
+- `vendor_boot` cmdline sets `android_arch_task_struct_size=512`.
+
+### F3 — the two call sites
+
+`posix_timers_cache` is `static __ro_after_init`, and this LTO build folds the
+name into the anonymous `__timer_data.2` kallsyms slot at
+`0xffffffc081a6b230`, so a name lookup alone fails. `posixtimer_init` is its
+only writer:
+
+    bl   __kmem_cache_create_args          ; size 0x180, align 0x40
+    adrp x9, 0xffffffc081a6b000
+    str  x0, [x9, #0x230]                  ; posix_timers_cache = cache
+
+`derive_conf.py` now replays that store when the symbol is missing, instead of
+refusing the profile (`find_posix_timers_cache`).
+
+- `do_timer_create`: `bl kmem_cache_alloc_noprof` at `0xffffffc08021116c`
+  → **`timer_site = 0xffffffc080211170`**. The second site at
+  `0xffffffc080211528` brackets the call with `str x8, [x24,#0x50]` /
+  `str x21, [x24,#0x50]` around `current->alloc_tag`, so it is the profiling
+  path.
+- `dup_task_struct`: `bl kmem_cache_alloc_node_noprof` at
+  `0xffffffc0800f4c0c` → **`copy_process_low21 = 0xf4c10`** (x0 from
+  `task_struct_cachep` at `0xffffffc082987de8`).
+
+### F4 — cred / task geometry
+
+- BTF: `cred` `0xb8` (`usage` 8B, uid `0x8`, euid `0x18`, caps `0x30`,
+  security `0x80`, user `0x88`, user_ns `0x90`, ucounts `0x98`,
+  group_info `0xa0`); `task_struct` `0x1280` with `cred` at `0x908`;
+  `k_itimer` `0x180` with `it` at `0xe0`.
+- `cred_init` `mov w1,#0xb8` → `cred_req = cred_size = 0xb8`,
+  `cred_alloc = 0xc0`.
+- `task_alloc_bytes = 0x1280 + 0x200 = 0x1480` (vendor extension 512 from
+  `vendor_boot`). QEMU confirmed it: slabinfo reported `task_struct`
+  object `0x1480`, no rounding, because the requested size is already
+  `64`-byte aligned.
+- `alloc_req_off = 0x18` (6.18 `__data_loc name` in
+  `trace_event_raw_kmem_cache_alloc`, size `0x40`).
+
+### F5 — symbols
+
+`selinux_state 0xffffffc0829d8658`, `panic_on_warn 0xffffffc08272bf10`,
+`root_user 0xffffffc082751488`, `init_user_ns 0xffffffc0827511d8`,
+`init_ucounts 0xffffffc082753008`, `init_groups 0xffffffc082752b48`.
+
+`selinux_state` starts immediately after
+`avc_latest_notif_update.notif_lock` (`0xffffffc0829d8650`), so the `-7` store
+lands on `enforcing`; BTF puts `enforcing` at bit 0.
+
+`selinux_blob_off = 0x10`, and this build is the first OPPO where the LSM blob
+order had to be replayed rather than assumed: `CONFIG_SECURITY_LANDLOCK=y`,
+`landlock_cred_security` is `0xb`, so selinux lands at `ALIGN(11, 8) = 0x10`.
+Confirmed two ways — `landlock_blob_sizes.lbs_cred` reads `0xb` in the image
+and `selinux_blob_sizes.lbs_cred` reads `0x18` (= `0x10 + 8`), while
+`selinux_cred_getlsmprop` does `cred->security + lbs_cred` then `+4` for the
+dir field.
+
+### F6 — profile
+
+`validate_conf.py` 0 errors: both `do_timer_create` alloc sites resolved, the
+6 link-time symbols match the vmlinux, `alloc_req_off` matches BTF.
+`--selfcheck` 0 failures, worst-case object `node 0x1ee0 + cred end 0x1fb0`
+inside `0x2000` — fits, no spill, so no retry. Wrong banner refused with
+`conf release mismatch` before any kernel access. `tools/selftest/run.sh`
+passes and reads the new profile's `# Device:` label.
+
+### F7–F11 — QEMU against the factory Image
+
+| gate | result |
+|---|---|
+| slabinfo | pass — `posix_timers_cache` obj `0x180`, order 1, 21 objects; `task_struct` obj `0x1480`, order 3 |
+| F7 `target` | pass |
+| F8 `ids` | pass (`a=320 f=318 n=1031`) |
+| F9 `probe` | pass (`recs=4096 kept=4096`) |
+| F10 `leak` | pass (512/512 votes) |
+| F11 `verify` | pass (`resuid=0/0/2000`, first attempt) |
+
+`logs/mass.json` holds the run. F12–F16 still need hardware.
+
+### Porting notes this build added
+
+Two things generalize and are now in `docs/porting.md`:
+
+- **A missing `posix_timers_cache` is not a missing primitive.** LTO builds
+  that keep the variable `__ro_after_init` can drop its name from `kallsyms`
+  and leave an anonymous `__timer_data.N` slot; recover the address from the
+  `str` that follows `__kmem_cache_create_args` in `posixtimer_init` instead of
+  concluding the kernel is unportable.
+- **OPPO's update check is not authoritative for A-series.** When the vendor's
+  `update/v3` answers the same older letter for every region and NV, seek the
+  region-suffixed product name in Oxygen Updater; it hands back the signed CDN
+  link the vendor service will not.
