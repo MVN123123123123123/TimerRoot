@@ -405,6 +405,29 @@ the port workspace, unlike the imported profiles below).
 |---|---|---|---|---|---|---|---|
 | OnePlus 13 | CPH2653 | `17.0.0.102(EX01)` | — | — | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | **tested** (hardware 2026-11-27) |
 
+### Find X8 and Find X9 — December 2026 factory-image batch
+
+`boot`/`init_boot`/`vendor_boot`/`dtbo` were pulled from each device's own
+update server; every profile below is derived from that factory `boot.img`
+with `scripts/derive_conf.py`. Eleven OPPO images carry four distinct kernels
+(the Find X9 line is one payload). Each distinct kernel was booted from its
+factory `Image` in QEMU and the shipped binary ran F7-F11 as uid 2000.
+
+| Device | Model | Vendor build | Kernel | Profile | Status |
+|---|---|---|---|---|---|
+| OPPO Find X8 | CPH2651 | `CPH2651_11.C.15_2150_202608062332` | `6.6.118-android15-8-gebdfad32d749-ab15099304-4k` | `conf/6.6.118-android15-8-gebdfad32d749-ab15099304-4k.conf` | verified in QEMU |
+| OPPO Find X8 Pro | CPH2659 | `CPH2659_11.F.20_2200_202611091332` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
+| OPPO Find X8 (CN) | PKB110 | `PKB110_11.F.41_2410_202611091934` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
+| OPPO Find X8 Pro (CN) | PKC110 | `PKC110_11.F.20_2200_202611091907` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
+| OPPO Find X8s (CN) | PKT110 | — | `6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k` | `conf/6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k.conf` | verified in QEMU (re-derived from the byte-identical PKJ110 Image) |
+| OPPO Find X8 Ultra (CN) | PKJ110 | `PKJ110_11.F.27_2270_202610072350` | `6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k` | `conf/6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k.conf` | verified in QEMU |
+| OPPO Find X9 | CPH2797 | `CPH2797_11.C.40_1400_202611051702` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
+| OPPO Find X9 Pro | CPH2791 | `CPH2791_11.C.67_1670_202610290439` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
+| OPPO Find X9 (CN) | PLG110 | `PLG110_11.C.67_1670_202610290441` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
+| OPPO Find X9 Pro (CN) | PLJ110 | `PLJ110_11.C.63_1630_202611040042` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
+| OPPO Find X9 Ultra | CPH2841 | `CPH2841_11.C.12_1120_202611051008` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
+| OPPO Find X9s | CPH2671 | `CPH2671_11.C.93_1930_202609102128` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
+
 ### Imported OPPO vendor profiles
 
 No factory image for these in the port workspace, so they could not be booted
@@ -414,7 +437,26 @@ in QEMU; see the notes.
 |---|---|---|---|---|---|---|
 | OPPO Pad mini | OPD2515 | — | — | `6.12.58-android16-6-g7704a1ae279b-ab15213644-4k` | `conf/6.12.58-android16-6-g7704a1ae279b-ab15213644-4k.conf` | untested |
 | OPPO Pad mini | OPD2515 | — | — | `6.12.69-android16-6-g242e1a07f878-ab15865446-4k` | `conf/6.12.69-android16-6-g242e1a07f878-ab15865446-4k.conf` | untested |
-| OPPO Find X8s | PKT110 | — | — | `6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k` | `conf/6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k.conf` | untested |
+
+## vivo
+
+### X200 series, iQOO 13 and X Fold5 — December 2026
+
+Seven full packages from `sysupgrade.vivo.com.cn`; the X200 family shares one
+kernel, and X Fold5 is the only 6.1 build here. Its release carries
+`-maybe-dirty`, so that profile lives under `conf/dirty/` with an identity pin.
+All four distinct kernels were booted from their factory `Image` in QEMU and
+ran F7-F11 as uid 2000.
+
+| Device | Model | Vendor build | Kernel | Profile | Status |
+|---|---|---|---|---|---|
+| vivo X200 | PD2415 | `16.1.13.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
+| vivo X200 Pro | PD2405 | `16.1.25.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
+| vivo X200 Pro mini | PD2419 | `16.1.13.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
+| vivo X200s | PD2458 | `16.1.13.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
+| vivo X200 Ultra | PD2454 | `16.1.20.8.W10.V000L1` | `6.6.127-android15-8-g468e81627094-abogki530796776-4k` | `conf/6.6.127-android15-8-g468e81627094-abogki530796776-4k.conf` | verified in QEMU |
+| iQOO 13 | PD2408 | `16.1.19.14.W10.V000L1` | `6.6.127-android15-8-g24b70dd1cb81-abogki543627741-4k` | `conf/6.6.127-android15-8-g24b70dd1cb81-abogki543627741-4k.conf` | verified in QEMU |
+| vivo X Fold5 | PD2436 | `17.2.13.20.W10.V000L1` | `6.1.172-android14-11-maybe-dirty` | `conf/dirty/6.1.172-android14-11-maybe-dirty.conf` | verified in QEMU |
 
 ## realme
 
@@ -654,7 +696,7 @@ not publish the value for that build; read the real value on a device with
   `cde87cd70206f21db4359aa1148f5f68e693ffefb11108dffde99c07c8c5ad88`
   respectively).
 
-### OPPO, realme and Meizu
+### OPPO, vivo, realme and Meizu
 
 - The OnePlus 13 (`CPH2653`, reported by the device as `OP5D55L1`, OxygenOS/
   ColorOS `17.0.0.102 (EX01)`) is a **full port** from its factory
@@ -668,18 +710,43 @@ not publish the value for that build; read the real value on a device with
   (`pair pfn` agreed, `slab_own=31`), reaching `uid=0 euid=0` and
   `setuid(0)=0` -> `resuid=0/0/0`. F12/F13 (permissive, KernelSU) were not
   exercised by that run.
-- The three other OPPO profiles and the realme profile are imported vendor
+- The December 2026 Find X8/X9 and vivo batch (tables above) comes from full
+  factory OTAs fetched from each vendor's update server. Eighteen images carry
+  eight distinct kernels (four OPPO, four vivo); the Find X9 line is one
+  payload across five models and the X200 family one payload across four. Only
+  the Find X9 line sets `android_arch_task_struct_size=512`, so its
+  `task_alloc_bytes` is `0x1440 + 0x200 = 0x1640`; the X8 family and the vivo
+  images set none (`0x12c0`), except X Fold5 (`0x1500`). All eighteen have
+  `CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y`, 4K pages and a usable BTF, so none
+  belong in `conf/unsupported/`. Every distinct kernel was booted from its
+  factory `Image` in QEMU; the shipped binary passed F7-F11 as uid 2000 and
+  `selfcheck` on all seven new profiles.
+- The OPPO/vivo batch also exposed a BTF trap: the vivo X Fold5 `Image` ships
+  a `struct cred` BTF record of `0xb0`, but `cred_init` passes `0xb8` to
+  `kmem_cache_create` and the live `prepare_creds` trace allocates
+  `bytes_req=0xb8 bytes_alloc=0xc0` (`cred_jar` slabinfo object 192). Trusting
+  BTF made the cred scan miss every allocation (F10 silently leaked nothing).
+  When deriving `cred_req`, cross-check the `mov w1, #…` at `cred_init`
+  against BTF; the trace is the final word.
+- The two Pad mini profiles and the realme profile are imported vendor
   profiles from `rikumi/TimerRoot`. No factory image for them is in the port
   workspace, so F7-F11 could not be run: they pass the parser, release/page-size
   matching and the F6 `selfcheck` invariants, but they have no QEMU evidence.
   One was derived from a device dump (`boot_a` from the running realme RMX6699),
-  so there is no factory image to boot even in principle.
-- The two Meizu profiles live under `conf/dirty/` because
+  so there is no factory image to boot even in principle. The Find X8s (PKT110)
+  profile was re-derived from the fetched PKJ110 Image (byte-identical kernel);
+  its imported `selinux_blob_off = 0x8` became `0x0`.
+- The Meizu profiles live under `conf/dirty/` because
   `...-maybe-dirty` is not unique to one vendor build. They also match
   `device_model` (`MEIZU 21 Pro` / `MEIZU 22`), `android_release` (`16`) and
   `sdk_int` (`36`). Their factory artifacts are not in the workspace either,
   so their symbols could not be cross-checked against a vmlinux; F6 passes but
-  F2/F3 remain unverified.
+  F2/F3 remain unverified. vivo X Fold5 joins them (release
+  `6.1.172-android14-11-maybe-dirty`) but *is* factory-derived, and its 6.1
+  backport keeps the 64-bit `cred.usage` (`uid` at `0x8`) with
+  `sizeof(cred)=0xb8`. Its identity pin is `V2436A` (the model code vivo's
+  updater accepts for PD2436) with `android_release = 17` / `sdk_int = 37`;
+  the model value has not been confirmed against a live `ro.product.model`.
 
 ### Profile matching rules
 

@@ -425,6 +425,47 @@ def find_cache_alloc_site(path, func_addr, func_size, cachep_addr, label,
     return candidates[0][0] + 4
 
 
+def find_cred_req(path, symbols, sizes, btf_size):
+    """
+    sizeof(struct cred) from cred_init's `mov w1, #imm`.
+
+    BTF is authoritative for member offsets, but a vendor image can ship a
+    BTF record that disagrees with the code it was built from: vivo X Fold5
+    (6.1.172-android14-11-maybe-dirty) has `struct cred` size 0xb0 in BTF
+    while cred_init passes 0xb8 and `prepare_creds` allocates bytes_req=0xb8.
+    A profile built from the BTF size then finds no cred allocation at all
+    (every other gate passes, `leak` reports recs=0), so prefer the code and
+    only fall back to BTF when cred_init cannot be decoded.
+    """
+    addr = symbols.get('cred_init')
+    if not addr:
+        print("[!] cred_init not in kallsyms; cred_req keeps the BTF "
+              "sizeof(cred)", file=sys.stderr)
+        return btf_size
+    scan = min(max(sizes.get('cred_init', 0x80), 0x60) + 0x40, 0x400)
+    insns = disassemble_at(path, addr, scan)
+    for i, (insn_addr, mnem, ops) in enumerate(insns):
+        if mnem != 'bl' or 'kmem_cache_create' not in ops:
+            continue
+        for j in range(i - 1, max(-1, i - 16), -1):
+            _, mnem2, ops2 = insns[j]
+            if mnem2 == 'mov' and re.match(r'w1,', ops2):
+                val = immediate(ops2)
+                if val and 0x40 <= val <= 0x800:
+                    if val != btf_size:
+                        print(f"[!] cred_init allocates {val:#x} but BTF says "
+                              f"{btf_size:#x}; using cred_init",
+                              file=sys.stderr)
+                    else:
+                        print(f"[+] cred_req from cred_init: {val:#x}")
+                    return val
+        print(f"[!] cred_init: bl at 0x{insn_addr:x} with no `mov w1, #imm` "
+              "before it; cred_req keeps the BTF sizeof(cred)",
+              file=sys.stderr)
+        break
+    return btf_size
+
+
 def find_timer_site(path, symbols, sizes):
     cachep = symbols.get('posix_timers_cache')
     if not cachep:
@@ -994,7 +1035,7 @@ def derive(args):
     cp_low21 = find_copy_process_low21(vmlinux, symbols, sizes)
 
     # --- cred -------------------------------------------------------------
-    cred_size = cred['__size__']
+    cred_size = find_cred_req(vmlinux, symbols, sizes, cred['__size__'])
     cred_alloc = (cred_size + 63) & ~63
     usage_width = 8 if cred.get('uid', 0) >= 8 else 4
     cred_uid_off = cred.get('uid', 4)

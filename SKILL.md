@@ -88,6 +88,20 @@ BTF — the table is a prior, not a substitute).
 | `selinux_blob_off` | `0x0` | `0x0` | `0x0` (no landlock cred blob) | `0x8` **if** landlock registers one, else `0x0` | `0x10` (landlock 11 → `ALIGN(11,8)=16`) |
 | `pcp_free` | `1` | `1` | derive (§6) | derive (§6) | derive (§6) |
 
+Read the `usage` width from BTF and `sizeof(cred)` from `cred_init`, not from
+the column: the row is a prior. vivo's `6.1.172-android14-11-maybe-dirty`
+keeps the 6.1 field set with an **8-byte** `atomic_long_t usage` (so `uid` is
+at `0x8`, not `0x4`), and its `sizeof(cred)` is `0xb8`.
+
+That last number is why the table cannot be trusted over the Image: this
+kernel's BTF says `struct cred` is `0xb0`, but `cred_init` does
+`mov w1, #0xb8` and the live `prepare_creds` trace allocates
+`bytes_req=0xb8 bytes_alloc=0xc0`. With `cred_req = 0xb0` the cred scan
+matched nothing and F10 failed with `recs=0` while every other gate passed.
+A stale BTF is rare but real; always read `cred_req` off `cred_init`, not off
+the BTF size, and check the offset math of the members you do take from BTF
+against the trace (`bytes_req`, `slabinfo` object size).
+
 Family-invariant: `cred_alloc = ALIGN(cred_req, 64)`; `fake_cred_off = 0x18`
 (it is a property of the `rb_erase` geometry, not of the cred layout);
 `alloc_req_off = 0x10` (6.18 adds `name`, so it becomes `0x18` — both are

@@ -163,5 +163,51 @@ class VendorExtTests(unittest.TestCase):
                                   512), 512)
 
 
+class CredReqTests(unittest.TestCase):
+    """cred_req comes from cred_init, and BTF's sizeof(cred) is only a hint."""
+
+    @staticmethod
+    def _cred_init(imm, libc=False):
+        insns = [
+            (0x1000, 'mov', 'w3, #0x2000     // =8192'),
+            (0x1004, 'adrp', 'x0, 0xffffffc0096ec000'),
+            (0x1008, 'add', 'x0, x0, #0x599'),
+            (0x100c, 'mov', f'w1, #{imm}'),
+            (0x1010, 'mov', 'w2, wzr'),
+        ]
+        if libc:
+            insns.append((0x1014, 'bl', '0x2000 <kmem_cache_alloc>'))
+            insns.append((0x1018, 'bl', '0x3000 <kmem_cache_create>'))
+        else:
+            insns.append((0x1014, 'bl', '0x3000 <kmem_cache_create>'))
+        return insns
+
+    def test_cred_init_immediate_wins_over_stale_btf(self):
+        # vivo X Fold5: BTF says 0xb0, cred_init passes 0xb8.
+        with mock.patch.object(dc, 'disassemble_at',
+                               return_value=self._cred_init('0xb8')):
+            self.assertEqual(
+                dc.find_cred_req('vmlinux', {'cred_init': 0x1000}, {}, 0xb0),
+                0xb8)
+
+    def test_agrees_with_btf(self):
+        with mock.patch.object(dc, 'disassemble_at',
+                               return_value=self._cred_init('0xb0')):
+            self.assertEqual(
+                dc.find_cred_req('vmlinux', {'cred_init': 0x1000}, {}, 0xb0),
+                0xb0)
+
+    def test_ignores_a_prior_kmem_cache_alloc_call(self):
+        # An inlined helper before the bl must not supply the immediate.
+        with mock.patch.object(dc, 'disassemble_at',
+                               return_value=self._cred_init('0xb8', True)):
+            self.assertEqual(
+                dc.find_cred_req('vmlinux', {'cred_init': 0x1000}, {}, 0xb0),
+                0xb8)
+
+    def test_missing_cred_init_falls_back_to_btf(self):
+        self.assertEqual(dc.find_cred_req('vmlinux', {}, {}, 0xb0), 0xb0)
+
+
 if __name__ == '__main__':
     unittest.main()

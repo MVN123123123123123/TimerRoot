@@ -327,15 +327,32 @@ them:
 
 - `sizeof(k_itimer)` → `timer_alloc`; `offsetof(k_itimer, it)` →
   `timer_node_off`,
-- `sizeof(struct cred)` → `cred_req` / `cred_size`, its rounded slab object →
-  `cred_alloc`, and the offsets of `uid`, `euid`, capabilities, `security`,
-  `user`, `user_ns`, `ucounts`, `group_info`,
+- `sizeof(struct cred)` → `cred_req` / `cred_size` (read it from the `mov w1,
+  #…` at `cred_init`, not from BTF), its rounded slab object → `cred_alloc`,
+  and the offsets of `uid`, `euid`, capabilities, `security`, `user`,
+  `user_ns`, `ucounts`, `group_info`,
 - `sizeof(struct task_struct)` and the offset of its `cred` field →
   `task_cred_off`.
 
-The `cred.usage` field is either 4 bytes (5.15, 6.1) or 8 bytes (6.6+); the
-whole fake credential shifts with that width, so **never copy `fake_*` offsets
-between the two families**.
+The `cred.usage` field is 4 bytes on most 5.15/6.1 builds and 8 bytes on 6.6+,
+but it is a **per-build** property, not a family rule: vivo's
+`6.1.172-android14-11-maybe-dirty` (X Fold5) backported the 64-bit
+`atomic_long_t usage` while keeping the 6.1 field set, so `uid` is at `0x8`
+(not the usual `0x4`). Read `usage`/`uid` from BTF and let `cred_uid_off`
+follow it; the whole fake credential shifts with that width, so **never copy
+`fake_*` offsets between two layouts**.
+
+The BTF size itself is only a hint for `cred_req`. On that same vivo image
+the BTF `struct cred` record says `0xb0`, yet `cred_init` does `mov w1,
+#0xb8` and the live `prepare_creds` allocation records
+`bytes_req=0xb8, bytes_alloc=0xc0` (`cred_jar` slabinfo object 192). Deriving
+`cred_req` from BTF gave `0xb0`, so the profile's cred scan matched nothing:
+`target`, `ids`, `probe` and the base vote all passed and only `leak` failed
+with `recs=0`. `scripts/derive_conf.py` now reads the `cred_init` immediate
+and refuses to stay silent when it disagrees with BTF (it printed
+`cred_init allocates 0xb8 but BTF says 0xb0` for this image), but confirm
+with the `prepare_creds` trace (`bytes_req`) and `slabinfo` anyway, and use
+BTF only for the member offsets.
 
 ### 2.4 `task_alloc_bytes`
 
