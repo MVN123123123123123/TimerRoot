@@ -538,6 +538,14 @@ from the erase geometry, not from the cred layout.
 Keep the derivation notes as comments at the top of the file: hashes, call
 sites, BTF sizes, LSM order. That is what makes a profile reviewable.
 
+Start the file with a `# Device: ...` line naming the models the profile
+covers. The app's profile picker reads it as the profile's label, so a profile
+without one shows up as its bare file name. A long model list may wrap onto
+the following comment line; keep it ending in `,` or `/` on the wrapped line
+and stop at the next field (`# Kernel: ...`). Put `# TimerUAF kernel profile:
+<device>` first only for profiles that predate that convention — it is the
+fallback label.
+
 ### Static invariants
 
 `--selfcheck` asserts things like:
@@ -574,6 +582,15 @@ timer --conf conf/<release>.conf selfcheck
 
 Gate F6 is: 0 validator errors, 0 selfcheck failures, correct `target` output,
 wrong banner refused.
+
+The app-side profile rules (release matching, the dirty identity gate, the
+pinned-profile mode check and the `# Device:` label reader) have their own
+off-device test, which also re-validates every shipped profile against the
+loader's required fields:
+
+```sh
+tools/selftest/run.sh
+```
 
 The app always starts the binary as `timer --conf <profile> --protocol 3`
 (`--samsung` too for Samsung profiles). The binary refuses to run without a
@@ -932,7 +949,8 @@ different, or the profile's call site belongs to another image.
 
 - [ ] F1–F16 logged in `PORT_LOG.md` (F12+ may be pending with a device plan).
 - [ ] Profile in `conf/`; validator 0 errors; `--selfcheck` 0 failures; wrong
-      banner refused.
+      banner refused; `tools/selftest/run.sh` passes (it re-validates every
+      shipped profile and checks the app's selection rules).
 - [ ] QEMU F7–F11 green against the factory Image, for each page size that
       exists, run as uid 2000 with `resuid=0/0/2000` + `ROOT_SHELL_OK`.
 - [ ] Binary carries `TIMER_PROTOCOL=3` and is started with `--conf … --protocol 3`.

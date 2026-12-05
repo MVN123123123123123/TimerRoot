@@ -72,6 +72,10 @@ Both actions:
 2. extract `assets/conf/**.conf` to `/data/local/tmp/timer-conf`;
 3. run `timer target`.
 
+A profile imported in **Settings -> Kernel profile** is not part of that
+directory: it is staged at `/data/local/tmp/timer-conf-pushed`, which the
+install step never wipes, so an app update cannot drop the user's import.
+
 **Prepare binary** is the only action that replaces an already installed
 binary. Every other install path (Install channel, the auto-root boot run)
 refreshes the profiles and keeps the installed `/data/local/tmp/timer` as long
@@ -264,6 +268,31 @@ auto-root/restart decisions. **Copy** puts the buffer on the clipboard;
 - **Samsung mode** — force the Samsung DEFEX/KDP chain on or off.
 - **Use automatic detection** — clear the override; Samsung devices select it
   automatically from `Build.MANUFACTURER` / `Build.BRAND`.
+
+**Kernel profile**
+
+The line under the buttons shows what a run will use — the pinned profile, or
+the automatic one — plus this device's kernel and page size and how many
+profiles are published.
+
+- **Choose profile** — pick the profile the exploit uses instead of letting
+  `uname -r` decide. Offers Samsung profiles in Samsung mode and generic +
+  dirty + imported ones otherwise, with each profile's device label, release
+  banner, page size and identity pin. The automatic choice is marked, and a
+  profile whose release or page size does not fit this kernel is marked and
+  cannot be pinned. Choosing one that merely is not the automatic choice asks
+  for confirmation and records the mismatch in the debug log.
+- **Automatic** — clear the pin and return to matching on `uname -r`.
+- **Import profile** — add one `.conf` from storage for a kernel the app does
+  not ship yet. The profile is validated against the fields the exploit
+  requires before it is accepted, kept in device-protected app storage, and
+  staged on each bind and at auto-root boot. It is pinned only after a second
+  tap in the picker, so an import never changes what the next run uses by
+  itself.
+- **Remove import** — delete the imported profile and its staged copy, and
+  clear the pin if it pointed at the import.
+
+See [Profile matching rules](supported-devices.md#profile-matching-rules).
 
 **Auto-root**
 

@@ -751,14 +751,63 @@ not publish the value for that build; read the real value on a device with
 ### Profile matching rules
 
 - `release` must equal `uname -r`; a trailing `-4k` is optional on both sides.
-- When `page_size` is set, `sysconf(_SC_PAGESIZE)` must match. This is how the
-  4K and 16K builds of 6.1.162 are told apart.
-- `conf/dirty/` profiles additionally check `device_model`,
-  `android_release` and `sdk_int`.
-- `conf/samsung/` profiles use `release_prefix` (matched at `-` boundaries) and
-  are only scanned in Samsung mode. The generic scanner never sees them.
+- `release_prefix` is matched at `-` boundaries. It is what the Samsung
+  profiles use, because the firmware appends its own build suffix after every
+  OTA. A profile sets one or the other, never both.
+- `page_size`, when set, must equal `sysconf(_SC_PAGESIZE)`. A profile that
+  omits it is a 4K profile: the loader defaults it to 4096 and then compares it
+  unconditionally, so omitting it is not a wildcard. This is how the 4K and 16K
+  builds of 6.1.162 are told apart.
+- `conf/dirty/` profiles additionally check `device_model`, `android_release`
+  and, when present, `sdk_int`, and they fail closed: a dirty conf without the
+  required pins never matches.
+- `conf/samsung/` profiles are only scanned in Samsung mode; the generic scan
+  never sees them, and never sees a conf in the top level that declares
+  `samsung_mode`. Within `conf/samsung/`, a profile whose `device_model`
+  names this device beats an unpinned one, which stays as the fallback for
+  builds that predate per-model profiles.
+- In generic mode the top level is scanned before `conf/dirty/`, so a generic
+  profile wins over a dirty one that also matches.
 - A profile must never be selected by device name alone; the kernel build is
   the identity.
+
+#### Choosing a profile by hand
+
+The rules above decide automatically, and they fail closed. When a kernel
+cannot be identified that way — a vendor build tagged `-maybe-dirty`, or the
+several Exynos models that all report `6.1.162-android14-11` — pick the
+profile in the app under **Settings -> Kernel profile -> Choose profile**. The
+list shows every published profile with its device label, release banner,
+page size and identity pin, and marks the one automatic selection would use
+(computed by the same routine a run uses, so the two cannot disagree).
+
+A pinned profile overrides the `device_model` / `android_release` / `sdk_int`
+check, because the device's inability to identify itself is exactly the
+situation the pin exists for. Two things are still enforced:
+
+- the pinned profile's mode must match the endgame being used — a Samsung
+  profile needs Samsung mode and a generic one forbids it, so the list only
+  offers the group the current mode can run, and changing the mode clears a
+  pin it can no longer honour;
+- the release and page size must still match. The binary checks both itself
+  and refuses to run otherwise, so the app rejects such a pin up front and
+  falls back to automatic selection instead of wasting the attempt.
+
+A pin that was refused for either reason is written to the debug log as an
+`[override]` line, next to the profile the run actually used; an accepted pin
+that does not match the device identity is logged the same way, so a failed
+run still shows which profile was used and why. **Automatic** clears the pin.
+
+**Import profile** adds one `.conf` from storage for a kernel the APK does not
+ship yet, so a new build can be tried without rebuilding the app. The text is
+validated against the fields `load_conf()` refuses to run without, plus the
+`conf_defaults()` fallbacks, and it must name a `release` or `release_prefix`:
+the binary would accept a profile that matches every kernel, the app will not
+stage one. An imported profile is kept in app-private, device-protected
+storage and pushed to `timer-conf-pushed/` on the shell service, which is
+outside the directory an install republishes, so it survives an app update. It
+is re-staged on every bind and at auto-root boot, and it is never selected
+automatically — it is only used once pinned.
 
 ### Adding support
 

@@ -469,6 +469,17 @@ every profile:
   (≠ `0x108`), `alloc_req_off` (≠ `0x10`), `fullcap` (≠ default),
   `fake_cred_off` (never unless you re-derived §10 and it is not `0x18`).
 
+Start the file with `# Device: <models>`: the app's profile picker reads that
+comment as the profile's label (a wrapped list continues while the text ends
+in `,` or `/`). Without it the picker shows the bare file name.
+
+A kernel that `uname -r` cannot identify — a `-maybe-dirty` vendor build, or
+the several Exynos models sharing `6.1.162-android14-11` — is still usable: the
+user picks the profile under **Settings -> Kernel profile**, which overrides
+the `device_model`/`android_release`/`sdk_int` gate while the binary keeps
+enforcing release and page size. That, plus **Import profile**, means a conf
+change or a new port no longer needs an APK rebuild to be tried.
+
 `pcp_free`: set `1` when the kernel frees the order-1 slab through the PCP
 lists (no `mm_page_free` events); the reclaim then gates on `/proc/slabinfo`
 instead. Known `1` on 5.15 and 6.1; for 6.6+ let the QEMU run tell you — if
@@ -496,7 +507,9 @@ instead. Known `1` on 5.15 and 6.1; for 6.6+ let the QEMU run tell you — if
 - Samsung: `defex_creds_hash` present (§9).
 
 Then run `validate_conf.py` — it re-derives every constant from the factory
-vmlinux + BTF and diffs against the conf. **Gate: 0 errors, `--selfcheck`
+vmlinux + BTF and diffs against the conf — and `tools/selftest/run.sh`, which
+checks the app's selection rules and re-validates every shipped profile
+against the loader's required fields. **Gate: 0 errors, `--selfcheck`
 0 failures, `target` prints the profile, and a deliberately wrong banner is
 refused before any kernel access.**
 
@@ -930,7 +943,8 @@ of record.
 
 - [ ] F1–F16 logged in `PORT_LOG.md` (F12+ may be pending with a device plan).
 - [ ] Conf registered in `conf/`; `validate_conf.py` 0 errors;
-      `--selfcheck` 0 failures; wrong banner refused.
+      `--selfcheck` 0 failures; wrong banner refused;
+      `tools/selftest/run.sh` passes.
 - [ ] QEMU F7–F11 green against the factory Image (both page sizes if both
       exist), run as uid 2000, with `resuid=0/0/2000` + `ROOT_SHELL_OK`.
       A kernel without `CONFIG_POSIX_CPU_TIMERS_TASK_WORK` cannot reach F11:

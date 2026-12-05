@@ -46,7 +46,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 import rikka.shizuku.Shizuku;
@@ -127,6 +129,7 @@ public class MainActivity extends Activity {
     private TextView detailModel;
     private TextView detailMode;
     private TextView detailKernel;
+    private TextView detailProfile;
     private TextView detailKsud;
     private TextView detailKsu;
     private TextView detailSelinux;
@@ -144,6 +147,10 @@ public class MainActivity extends Activity {
     private MaterialSwitch updateToggle;
     private MaterialSwitch permissiveToggle;
     private TextView updateStatus;
+    private TextView profileSelection;
+    private volatile KernelProfiles.Catalog profileCatalog;
+    /** Guards the one re-stage attempt per session (see renderProfileSelection). */
+    private volatile boolean restageTried;
     private TextView updateBannerTitle;
     private TextView updateBannerDetail;
     private LinearLayout updateBanner;
@@ -184,15 +191,24 @@ public class MainActivity extends Activity {
             service = IUserService.Stub.asInterface(binder);
             bound = true;
             addLog("user service connected");
-            applySamsungModeToService();
             refreshDetails();
+            maybeAutoRefreshBeta();
+            loadBackups();
+            /*
+             * The pin names a file the exploit opens, and an imported one is
+             * only a copy in app storage until the service stages it. Stage
+             * first, then push the mode and pin, so a freshly connected
+             * service never receives a pin for a file that is not there yet.
+             */
+            restoreImportedProfile(() -> {
+                applySamsungModeToService();
+                loadProfileCatalog(null);
+            });
             if (pendingServiceAction != null) {
                 Runnable action = pendingServiceAction;
                 pendingServiceAction = null;
                 ui.post(action);
             }
-            maybeAutoRefreshBeta();
-            loadBackups();
         }
 
         @Override
@@ -349,6 +365,7 @@ public class MainActivity extends Activity {
         detailMode = addRow(details, "MODE", "-", true);
         detailModel = addRow(details, "MODEL", "-", true);
         detailKernel = addRow(details, "KERNEL", "-", true);
+        detailProfile = addRow(details, "PROFILE", "-", true);
         detailKsud = addRow(details, "KSUD", "-", true);
         detailKsu = addRow(details, "KERNELSU", "-", true);
         detailSelinux = addRow(details, "SELINUX", "-", true);
@@ -428,6 +445,37 @@ public class MainActivity extends Activity {
                 + "different KernelSU manager is rejected. Turn it off to use "
                 + "the generic profile on a Samsung device, or on to try the "
                 + "Samsung chain elsewhere."));
+
+        addSection(body, "Kernel profile");
+        LinearLayout profileCard = paddedCard();
+        profileCard.addView(bodyText("The exploit reads every kernel offset "
+                + "from a per-build profile. Normally the app picks the one "
+                + "whose release matches uname -r. Some kernels cannot be told "
+                + "apart that way - a vendor build tagged \"maybe-dirty\", or "
+                + "several Samsung models sharing one 6.1.162 release - so "
+                + "choose the profile yourself."));
+        profileCard.addView(spacer(12));
+        profileSelection = bodyText("Connect Shizuku to list the profiles.");
+        profileCard.addView(profileSelection);
+        profileCard.addView(spacer(12));
+        profileCard.addView(buttonRow(
+                compactButton("Choose profile", v -> showProfilePicker()),
+                compactButton("Automatic", v -> useAutomaticProfile())));
+        profileCard.addView(spacer(10));
+        profileCard.addView(buttonRow(
+                compactButton("Import profile", v -> pickProfileFile()),
+                compactButton("Remove import", v -> removeImportedProfile())));
+        body.addView(profileCard);
+        body.addView(spacer(12));
+        body.addView(hintCard("A chosen profile overrides the device checks "
+                + "the app applies to dirty and Samsung kernels. The release "
+                + "and page size are still verified by the binary, so a "
+                + "mismatched pick fails there instead of running with the "
+                + "wrong offsets. Automatic selection is fail-closed.\n\n"
+                + "Import adds one .conf from storage for a kernel the app "
+                + "does not ship yet, so a new build can be tried without a "
+                + "new APK. It is checked against the same required fields "
+                + "the exploit enforces before it is accepted."));
 
         addSection(body, "Auto-root");
         LinearLayout autoCard = card();
@@ -1682,6 +1730,10 @@ public class MainActivity extends Activity {
             detailMode.setText(AutoRoot.isSamsungMode(this)
                     ? "Samsung (DEFEX/KDP chain)" : "Generic (kernel conf)");
         }
+        if (detailProfile != null) {
+            KernelProfiles.Catalog catalog = profileCatalog;
+            detailProfile.setText(catalog == null ? "-" : catalog.summary());
+        }
         detailKsud.setText(ksud);
         detailKsu.setText("active".equals(ksu) ? "jailbreak mode (u:r:ksu:s0)" : ksu);
         detailSelinux.setText(selinux);
@@ -1934,6 +1986,7 @@ public class MainActivity extends Activity {
                     toast(good ? "Exploit installed" : message);
                     refreshDetails();
                     loadBackups();
+                    loadProfileCatalog(null);
                 });
             } catch (Throwable t) {
                 addLog("download failed: " + t);
@@ -2269,6 +2322,9 @@ public class MainActivity extends Activity {
         }
         try {
             service.setSamsungMode(AutoRoot.isSamsungMode(this));
+            // The selection itself lives in the app's preferences; the shell
+            // service cannot read them, so the pin travels beside the mode.
+            service.setProfileOverride(AutoRoot.profileOverride(this));
         } catch (Throwable t) {
             addLog("could not set Samsung mode: " + t);
         }
@@ -2278,6 +2334,17 @@ public class MainActivity extends Activity {
         AutoRoot.setSamsungMode(this, enabled);
         applySamsungModeToService();
         updateAutoRootUi();
+        /*
+         * The picker only offers the group the endgame can run, so a mode
+         * change also changes which profiles are listed. A pin that the new
+         * mode cannot honour is dropped here rather than failing at run time.
+         */
+        /*
+         * Reconcile after the reload, not before: deciding whether the pin is
+         * a Samsung one needs the catalog, which a mode change may have to
+         * refetch.
+         */
+        loadProfileCatalog(this::reconcilePinnedProfile);
         addLog("Samsung mode " + (enabled ? "enabled" : "disabled")
                 + (AutoRoot.isSamsungDevice() ? "" : " (device is not Samsung)"));
         if (enabled) {
@@ -2296,8 +2363,454 @@ public class MainActivity extends Activity {
         AutoRoot.useAutoSamsungMode(this);
         applySamsungModeToService();
         updateAutoRootUi();
+        loadProfileCatalog(this::reconcilePinnedProfile);
         addLog("Samsung mode follows automatic detection: "
                 + (AutoRoot.isSamsungMode(this) ? "on" : "off"));
+    }
+
+    /**
+     * Answers the one question the app cannot answer alone: is this profile a
+     * Samsung one? The directory says so for shipped profiles, but an imported
+     * .conf can declare samsung_mode itself, so the pin's own file is what
+     * decides. Null when the catalog has no such profile.
+     */
+    private Boolean pinnedIsSamsung(String pinned) {
+        KernelProfiles.Catalog catalog = profileCatalog;
+        KernelProfiles.Profile p = catalog == null ? null : catalog.find(pinned);
+        return p == null ? null : p.samsung;
+    }
+
+    /**
+     * Drops a pinned profile that the effective mode can no longer run: a
+     * Samsung profile needs Samsung mode, and a generic one forbids it. The
+     * service would refuse such a pin anyway; clearing it here keeps the
+     * Settings summary honest instead of showing a selection that is ignored.
+     */
+    private void reconcilePinnedProfile() {
+        String pinned = AutoRoot.profileOverride(this);
+        if (pinned == null) {
+            return;
+        }
+        KernelProfiles.Catalog catalog = profileCatalog;
+        boolean wantSamsung = AutoRoot.isSamsungMode(this);
+        Boolean samsungPin = pinnedIsSamsung(pinned);
+        if (samsungPin != null && samsungPin != wantSamsung) {
+            AutoRoot.setProfileOverride(this, null);
+            applySamsungModeToService();
+            addLog("cleared profile pin " + pinned + ": the mode changed");
+            renderProfileSelection();
+            applyDetails();
+            return;
+        }
+        if (catalog != null && catalog.find(pinned) == null) {
+            AutoRoot.setProfileOverride(this, null);
+            applySamsungModeToService();
+            addLog("cleared profile pin " + pinned + ": it is no longer published");
+            renderProfileSelection();
+            applyDetails();
+        }
+    }
+
+    // ------------------------------------------------------- kernel profile
+
+    /**
+     * Loads the published profile list from the service and redraws the
+     * summary. The list lives on /data/local/tmp, which only the shell user
+     * service can read, so this needs a bound service; the caller's thread is
+     * never the UI thread.
+     */
+    private void loadProfileCatalog(Runnable then) {
+        IUserService svc = service;
+        if (svc == null) {
+            if (profileSelection != null) {
+                profileSelection.setText("Connect Shizuku to list the profiles.");
+            }
+            if (then != null) {
+                ui.post(then);
+            }
+            return;
+        }
+        new Thread(() -> {
+            KernelProfiles.Catalog catalog = null;
+            String error = null;
+            try {
+                catalog = KernelProfiles.parse(svc.listProfiles());
+                if (catalog == null) {
+                    error = "the installed timer has no profile list";
+                }
+            } catch (Throwable t) {
+                error = "cannot read the profile list: " + t;
+            }
+            final KernelProfiles.Catalog loaded = catalog;
+            final String failure = error;
+            profileCatalog = loaded;
+            ui.post(() -> {
+                renderProfileSelection();
+                applyDetails();
+                if (failure != null && profileSelection != null) {
+                    profileSelection.setText(failure);
+                }
+                if (then != null) {
+                    then.run();
+                }
+            });
+        }).start();
+    }
+
+    /** The Settings summary line for the current selection. */
+    private void renderProfileSelection() {
+        if (profileSelection == null) {
+            return;
+        }
+        KernelProfiles.Catalog catalog = profileCatalog;
+        if (catalog == null) {
+            profileSelection.setText("Connect Shizuku to list the profiles.");
+            return;
+        }
+        String pinned = AutoRoot.profileOverride(this);
+        KernelProfiles.Profile chosen = catalog.find(pinned);
+        StringBuilder sb = new StringBuilder();
+        if (pinned != null) {
+            if (chosen != null) {
+                sb.append("Pinned: ").append(chosen.label);
+                if (!chosen.automatic) {
+                    sb.append("\nNot the automatic choice for this device.");
+                }
+                if (!chosen.matchesKernel) {
+                    /*
+                     * The service refuses this pin and falls back, so say it
+                     * here instead of leaving the summary claiming a profile
+                     * the next run will not use.
+                     */
+                    sb.append("\nDoes not match this kernel - the next run"
+                            + " falls back to automatic.");
+                }
+            } else {
+                sb.append("Pinned profile is missing: ").append(pinned);
+                /*
+                 * The staged copy does not outlive a reinstall or an app
+                 * update, but the app's own copy does. Try once per session so
+                 * a profile that cannot be staged does not spawn a thread on
+                 * every redraw.
+                 */
+                if (!restageTried && ImportedProfile.file(this).isFile()) {
+                    restageTried = true;
+                    sb.append("\nRe-staging the imported profile...");
+                    // Reload once the push lands: the profile the pin names
+                    // only exists for the service after this completes.
+                    restoreImportedProfile(() -> loadProfileCatalog(null));
+                }
+            }
+        } else {
+            KernelProfiles.Profile auto = catalog.automatic();
+            sb.append(auto == null
+                    ? "No profile matches this kernel."
+                    : "Automatic: " + auto.label);
+        }
+        sb.append("\nKernel ").append(catalog.runningRelease)
+                .append(" · ").append(catalog.runningPageSize / 1024).append("K pages")
+                .append(" · ").append(catalog.profiles.size()).append(" profiles");
+        profileSelection.setText(sb.toString());
+    }
+
+    /** Opens the picker: Samsung models first, then dirty, then generic. */
+    private void showProfilePicker() {
+        if (service == null) {
+            toast("Connect Shizuku first - the profile list lives on the device");
+            return;
+        }
+        loadProfileCatalog(() -> {
+            KernelProfiles.Catalog catalog = profileCatalog;
+            if (catalog == null) {
+                toast("Could not read the profile list");
+                return;
+            }
+            /*
+             * Samsung profiles only run with the DEFEX endgame, and generic
+             * ones never run under it, so the list shows the group that the
+             * current mode can actually use. Offering the other group would
+             * only produce a profile the binary refuses.
+             */
+            showProfilePicker(catalog, catalog.samsungMode ? "samsung" : "generic");
+        });
+    }
+
+    private void showProfilePicker(KernelProfiles.Catalog catalog, String mode) {
+        boolean samsungMode = "samsung".equals(mode);
+        List<KernelProfiles.Profile> list = new ArrayList<>();
+        String title;
+        /*
+         * Group by what the conf declares, not by the directory it sits in:
+         * an imported profile is staged under pushed/ but can be a Samsung one
+         * or a generic one, and only the declared mode decides whether the
+         * endgame can run it. Shipped profiles come first in their natural
+         * order (generic, then dirty), with the imported one last because it
+         * is the least likely and the most likely to be wrong for the device.
+         */
+        for (String kind : new String[]{"generic", "dirty", "samsung", "pushed"}) {
+            if (!samsungMode && "samsung".equals(kind)) {
+                continue;
+            }
+            for (KernelProfiles.Profile p : catalog.ofKind(kind)) {
+                if (p.samsung == samsungMode) {
+                    list.add(p);
+                }
+            }
+        }
+        title = samsungMode ? "Samsung profile" : "Kernel profile";
+        if (list.isEmpty()) {
+            toast("No " + (samsungMode ? "Samsung " : "")
+                    + "profiles are published - press Prepare binary to"
+                    + " republish them");
+            return;
+        }
+
+        String pinned = AutoRoot.profileOverride(this);
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            KernelProfiles.Profile p = list.get(i);
+            StringBuilder line = new StringBuilder(p.label);
+            if (p.name.equals(pinned)) {
+                line.append("  ·  pinned");
+            } else if (p.automatic && pinned == null) {
+                line.append("  ·  automatic");
+            }
+            line.append('\n').append(shortBanner(p.banner()))
+                    .append("  ·  ").append(p.pages());
+            String identity = p.identity();
+            if (identity != null) {
+                line.append("  ·  ").append(identity);
+            }
+            /*
+             * The binary checks release and page size itself, so a profile
+             * that fails here can be pinned but never run. Saying so in the
+             * row is cheaper than a failed attempt under a parked process.
+             */
+            if (!p.matchesKernel) {
+                line.append("\nnot for this kernel (")
+                        .append(catalog.runningRelease).append(", ")
+                        .append(catalog.runningPageSize / 1024)
+                        .append("K pages)");
+            }
+            labels[i] = line.toString();
+        }
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(title)
+                .setItems(labels, (d, which) -> {
+                    KernelProfiles.Profile picked = list.get(which);
+                    pinProfile(picked, catalog);
+                })
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton("Automatic", (d, w) -> useAutomaticProfile())
+                .show();
+    }
+
+    /**
+     * Keeps a long release banner from dominating a list row. The
+     * distinguishing part of a banner is the version and the vendor build
+     * suffix, so the middle is elided rather than the end.
+     */
+    private static String shortBanner(String banner) {
+        if (banner.length() <= 48) {
+            return banner;
+        }
+        return banner.substring(0, 22) + "…"
+                + banner.substring(banner.length() - 22);
+    }
+
+    /** Pins one profile, confirming first when it is not the auto choice. */
+    private void pinProfile(KernelProfiles.Profile profile,
+                            KernelProfiles.Catalog catalog) {
+        if (profile.automatic) {
+            applyProfileOverride(profile);
+            return;
+        }
+        StringBuilder message = new StringBuilder();
+        if (!profile.matchesKernel) {
+            /*
+             * No pin can make the binary accept a release or page-size
+             * mismatch: it checks both itself and exits. Refusing here keeps
+             * the run from being spent on a profile that cannot work.
+             */
+            message.append("This profile does not match this device's kernel.")
+                    .append("\n\n")
+                    .append("Profile: ").append(profile.label).append('\n')
+                    .append("Accepts: ").append(profile.banner())
+                    .append("  ·  ").append(profile.pages()).append('\n')
+                    .append("This device: ").append(catalog.runningRelease)
+                    .append("  ·  ").append(catalog.runningPageSize / 1024)
+                    .append("K pages\n\n")
+                    .append("The exploit checks both itself and refuses to run,"
+                            + " so this profile cannot be used here.");
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle("Profile does not fit this kernel")
+                    .setMessage(message.toString())
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        message.append("This profile is not the automatic choice for this device.")
+                .append("\n\n")
+                .append("Profile: ").append(profile.label).append('\n')
+                .append("Release: ").append(profile.banner()).append('\n')
+                .append("Pages: ").append(profile.pages());
+        String identity = profile.identity();
+        if (identity != null) {
+            message.append('\n').append("Expects: ").append(identity);
+        }
+        message.append("\n\n")
+                .append("This device: ").append(catalog.deviceModel)
+                .append(" / Android ").append(catalog.androidRelease)
+                .append(" / SDK ").append(catalog.sdkInt).append('\n')
+                .append("Kernel: ").append(catalog.runningRelease)
+                .append('\n')
+                .append("Mismatched profile. Use it anyway?");
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Pin a different profile?")
+                .setMessage(message.toString())
+                .setPositiveButton("Use anyway", (d, w) -> applyProfileOverride(profile))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void applyProfileOverride(KernelProfiles.Profile profile) {
+        AutoRoot.setProfileOverride(this, profile.name);
+        applySamsungModeToService();
+        addLog("profile pinned: " + profile.name + " (" + profile.label + ")");
+        renderProfileSelection();
+        applyDetails();
+        toast("Using " + profile.label);
+    }
+
+    private void useAutomaticProfile() {
+        AutoRoot.setProfileOverride(this, null);
+        applySamsungModeToService();
+        addLog("kernel profile follows automatic selection again");
+        renderProfileSelection();
+        applyDetails();
+        toast("Automatic profile selection");
+    }
+
+    // --------------------------------------------------- imported profiles
+
+    private static final int REQUEST_PROFILE_FILE = 1004;
+
+    private void pickProfileFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_PROFILE_FILE);
+        } catch (Throwable t) {
+            toast("No file picker available");
+        }
+    }
+
+    /**
+     * Reads a chosen .conf, stores it and stages it with the service. The
+     * profile is kept as a file rather than only as a pin so a reboot, which
+     * recreates the shell user service, can put it back without the user
+     * having to pick it again.
+     */
+    private void importProfile(String text) {
+        String problem = ImportedProfile.store(this, text);
+        if (problem != null) {
+            addLog("profile import refused: " + problem);
+            ui.post(() -> toast("Profile refused: " + problem));
+            return;
+        }
+        final String name = ImportedProfile.name();
+        // A new import deserves its own re-stage attempt.
+        restageTried = false;
+        IUserService svc = service;
+        if (svc == null) {
+            addLog("profile import stored; connect Shizuku to stage it");
+            ui.post(() -> toast("Stored - connect Shizuku to stage it"));
+            return;
+        }
+        new Thread(() -> {
+            String staged;
+            try {
+                staged = ImportedProfile.stage(this, svc);
+            } catch (Throwable t) {
+                staged = null;
+            }
+            final String result = staged;
+            ui.post(() -> {
+                if (result == null) {
+                    addLog("profile import could not be staged");
+                    toast("Stored, but the profile could not be staged");
+                    return;
+                }
+                addLog("profile import: " + result);
+                toast("Imported " + name);
+                loadProfileCatalog(() -> {
+                    KernelProfiles.Catalog catalog = profileCatalog;
+                    KernelProfiles.Profile profile = catalog == null
+                            ? null : catalog.find(result);
+                    if (profile != null) {
+                        pinProfile(profile, catalog);
+                    }
+                });
+            });
+        }).start();
+    }
+
+    /** Deletes the imported profile from app storage and from the service. */
+    private void removeImportedProfile() {
+        final String name = ImportedProfile.name();
+        ImportedProfile.delete(this);
+        restageTried = false;
+        if (ImportedProfile.pinnedName().equals(AutoRoot.profileOverride(this))) {
+            useAutomaticProfile();
+        }
+        IUserService svc = service;
+        if (svc == null) {
+            addLog("removed the imported profile");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                svc.removeProfile(name);
+            } catch (Throwable ignored) {
+            }
+            ui.post(() -> {
+                addLog("removed the imported profile");
+                loadProfileCatalog(null);
+            });
+        }).start();
+    }
+
+    /**
+     * Re-stages the stored import when the service no longer has it: after a
+     * reboot, an app update, or a reinstall of the shell user service. Runs
+     * {@code then} on the UI thread when there was nothing to do, or after the
+     * push finishes, so the caller can push the pin only once the file the pin
+     * names actually exists.
+     */
+    private void restoreImportedProfile(Runnable then) {
+        IUserService svc = service;
+        if (svc == null || !ImportedProfile.file(this).isFile()) {
+            if (then != null) {
+                ui.post(then);
+            }
+            return;
+        }
+        new Thread(() -> {
+            String staged = ImportedProfile.stage(this, svc);
+            if (staged != null) {
+                addLog("re-staged the imported profile: " + staged);
+            }
+            if (then != null) {
+                ui.post(then);
+            }
+        }).start();
+    }
+
+    /** Convenience for the paths that only want the staging to happen. */
+    private void restoreImportedProfile() {
+        restoreImportedProfile(null);
     }
 
     private void applySoftRestart(boolean enabled) {
@@ -2495,6 +3008,20 @@ public class MainActivity extends Activity {
         if (requestCode == REQUEST_BOOT_MEDIA && resultCode == RESULT_OK
                 && data != null && data.getData() != null) {
             copyBootMedia(data.getData());
+        } else if (requestCode == REQUEST_PROFILE_FILE && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            new Thread(() -> {
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) {
+                        throw new Exception("cannot open " + uri);
+                    }
+                    importProfile(ImportedProfile.read(in));
+                } catch (Throwable t) {
+                    addLog("profile import failed: " + t);
+                    ui.post(() -> toast("Could not read the profile"));
+                }
+            }).start();
         }
     }
 

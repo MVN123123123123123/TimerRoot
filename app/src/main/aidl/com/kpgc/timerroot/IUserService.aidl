@@ -78,4 +78,30 @@ interface IUserService {
     String listBackups() = 24;
     /** Restores one backup by the id returned from {@link #listBackups()}. */
     String restoreBackup(String id) = 25;
+    /**
+     * The published kernel profiles as JSON, for the app's profile picker:
+     * one object per conf with name, mode, device label, release, page size
+     * and identity pins. The service reads them because /data/local/tmp is
+     * not readable by the app, and the picker must show what the exploit
+     * can actually open.
+     */
+    String listProfiles() = 26;
+    /**
+     * Pins one published profile by its path relative to the conf directory
+     * ("dirty/x.conf", "samsung/y.conf", "z.conf"), or null/empty to return
+     * to automatic selection. Passed over the binder because the service
+     * runs as the shell user and cannot read the app's preferences.
+     */
+    void setProfileOverride(String name) = 27;
+    /**
+     * Stages one profile handed over by the app and returns its name relative
+     * to the conf directory. The app owns the file (it stores it in its own
+     * private data), but the exploit can only read /data/local/tmp, so the
+     * service writes a copy where the binary can open it. Only the fields a
+     * conf may contain are accepted; the text is validated first and refused
+     * with a message when the binary would reject it.
+     */
+    String pushProfile(String name, String text) = 28;
+    /** Removes a profile previously staged by {@link #pushProfile}. */
+    String removeProfile(String name) = 29;
 }

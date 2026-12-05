@@ -498,6 +498,14 @@ public class AutoRootService extends Service {
         if (service == null) {
             return "could not bind the Shizuku user service";
         }
+        /*
+         * A profile the user imported lives only in app storage; the shell
+         * service has to stage a copy where the exploit can open it. Doing it
+         * here, before the run, is the same push the app performs on bind, so
+         * an imported profile survives a reboot even if the app is never
+         * opened again.
+         */
+        ImportedProfile.stage(this, service);
 
         if (PHASE_FAKE.equals(recoverPhase)) {
             /*
@@ -1242,10 +1250,14 @@ public class AutoRootService extends Service {
             userService = holder[0];
             try {
                 // The user service runs as shell and cannot read the app's
-                // device-protected mode preference, so pass it explicitly.
+                // device-protected preferences, so both the mode and the
+                // pinned profile are passed explicitly. The pin matters most
+                // here: at boot, a "-maybe-dirty" kernel has nothing else to
+                // identify it by.
                 userService.setSamsungMode(AutoRoot.isSamsungMode(this));
+                userService.setProfileOverride(AutoRoot.profileOverride(this));
             } catch (Throwable t) {
-                log("setSamsungMode failed: " + t);
+                log("setSamsungMode/setProfileOverride failed: " + t);
             }
             return holder[0];
         } catch (Throwable t) {
