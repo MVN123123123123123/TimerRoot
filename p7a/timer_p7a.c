@@ -2077,6 +2077,38 @@ static void build_payload(unsigned char *buf, size_t off,
 }
 
 /*
+ * Android's global runtime variables. init exports them at boot
+ * (init.environ.rc, derive_classpath), and ART needs them: without
+ * BOOTCLASSPATH, app_process exits without output. The root child is
+ * exec'd with a minimal envp, so the stage script would hand ksud late-load,
+ * and through it every module script and daemon, an environment without
+ * them. This process was started from Shizuku or adb and still has them:
+ * write them into the script.
+ */
+static void write_runtime_env(int fd)
+{
+    static const char *const keys[] = {
+        "BOOTCLASSPATH", "DEX2OATBOOTCLASSPATH", "SYSTEMSERVERCLASSPATH",
+        "STANDALONE_SYSTEMSERVER_JARS", "ANDROID_RUNTIME_ROOT",
+        "ANDROID_ART_ROOT", "ANDROID_I18N_ROOT", "ANDROID_TZDATA_ROOT",
+        "ANDROID_ASSETS", "ANDROID_STORAGE", "EXTERNAL_STORAGE",
+        "ASEC_MOUNTPOINT", NULL};
+
+    for (const char *const *k = keys; *k; k++)
+    {
+        const char *v = getenv(*k);
+
+        if (!v || !*v || strpbrk(v, "'\n\r"))
+            continue;
+        (void)!write(fd, "export ", 7);
+        (void)!write(fd, *k, strlen(*k));
+        (void)!write(fd, "='", 2);
+        (void)!write(fd, v, strlen(v));
+        (void)!write(fd, "'\n", 2);
+    }
+}
+
+/*
  * Samsung endgame, ported from SamTimer / BuSung-dev Root-My-Galaxy:
  *
  *   - the worker is already in u:r:init:s0 and has bind-mounted the bundled
@@ -2156,6 +2188,7 @@ static void write_ksu_script_samsung(void)
     (void)!write(fd, "'\nKMI=", 6);
     (void)!write(fd, g_cfg.ksu_kmi, strlen(g_cfg.ksu_kmi));
     (void)!write(fd, "\n", 1);
+    write_runtime_env(fd);
     (void)!write(fd, script_tail, sizeof(script_tail) - 1);
     close(fd);
     (void)chmod("/data/local/tmp/ksu_stage.sh", 0755);
@@ -2345,6 +2378,7 @@ static void write_ksu_script(void)
     (void)!write(fd, "KMI=", 4);
     (void)!write(fd, g_cfg.ksu_kmi, strlen(g_cfg.ksu_kmi));
     (void)!write(fd, "\n", 1);
+    write_runtime_env(fd);
     (void)!write(fd, script_tail, sizeof(script_tail) - 1);
     close(fd);
     (void)chmod("/data/local/tmp/ksu_stage.sh", 0755);
