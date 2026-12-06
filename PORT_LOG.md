@@ -1879,7 +1879,7 @@ blocked ones in this batch (plus `zephyr` from the earlier port).
 | F3 `timer_site` / `copy_process` | pass | call site resolved by dataflow, disassembly logged |
 | F4 cred / task geometry | pass | BTF + `cred_init` / `task_vendor_size_setup` disassembly |
 | F5 symbols | pass | kallsyms, `-7` re-checked against the preceding symbol |
-| F6 build the profile | pass | `validate_conf.py` 0 errors on all 79 profiles (51 generic + 18 Samsung + 7 unsupported + 3 `dirty/`); `--selfcheck` 0 failures, run in QEMU against each factory `Image` so it sees that kernel's real slab geometry |
+| F6 build the profile | pass | `validate_conf.py` 0 errors on all 80 profiles (52 generic + 18 Samsung + 7 unsupported + 3 `dirty/`); `--selfcheck` 0 failures, run in QEMU against each factory `Image` so it sees that kernel's real slab geometry |
 | F7 `timer target` | pass (QEMU) | every generic profile with a workspace `Image`, plus the s23fe, s24fe, s25edge and s23 shim runs, prints its own `timer_site`, exit 0 |
 | F8 `timer ids` | pass (QEMU) | page event ids resolved in every profile; `mass.py` now rejects an out-of-range id (the discover loop only stores a 16-bit-masked id and accepts only 1..1024) and names the case, which is how an uninitialised `free_type` is caught |
 | F9 `timer probe` | pass (QEMU) | base vote + `pair pfn` agreement on every profile |
@@ -2002,6 +2002,7 @@ run.
 | 6.6.118-…-ab15511674-4k | kunzite | pass | pass | pass | pass | pass | pass |
 | 6.6.118-…-gc4127a25dcf3-ab15863337-4k | OnePlus 13 (CPH2653) | pass | pass | pass | pass | pass | pass |
 | 6.6.127-…-ab16252310-4k | frankel (Pixel 10) | pass | pass | pass | pass | pass | pass |
+| 6.12.58-…-ab15950084-4k | MagicPad 4 (YLE-W09) | pass | pass | pass | pass | pass | pass |
 | samsung-a15xzh-5.15.189 | a15xzh (Galaxy A15 5G) | pass | pass | pass | pass | pass | **blocked: no `POSIX_CPU_TIMERS_TASK_WORK`** |
 | samsung-s26fe-6.6.127 | s26fe (Galaxy S26 FE) | pass | pass | pass | pass | pass | pass |
 | samsung-s25edge-6.6.127 | s25edge (Galaxy S25 Edge) | pass | pass | pass | pass | pass | pass |
@@ -2034,12 +2035,12 @@ was ported after that and also passed every gate
 2026 batch adds eight more (four new builds, 4K + 16K), all passing
 (`logs/mass-dec26-*.json`).
 
-That leaves **41 generic profiles with a workspace `Image`, every one of them
-F7–F11 proven**: 33 in a `mass*.json` sweep and eight more with only a
+That leaves **42 generic profiles with a workspace `Image`, every one of them
+F7–F11 proven**: 33 in a `mass*.json` sweep and nine more with only a
 `logs/<release>.f11-pass.log` transcript from the canonical-binary sweep
-(athens, haotian, klimt, aurora, zorn, goku, degas, duchamp). The only four
-generic profiles with no `Image` are the imported OPPO/realme ones listed
-above; the two `dirty/` confs are outside the generic set.
+(athens, haotian, klimt, aurora, zorn, goku, degas, duchamp, magicpad-4). The
+only four generic profiles with no `Image` are the imported OPPO/realme ones
+listed above; the two `dirty/` confs are outside the generic set.
 
 This run also supplies the F2 `slabinfo` item that a device was previously
 needed for. The booted kernel reports, per profile, a
@@ -3329,3 +3330,163 @@ Two things generalize and are now in `docs/porting.md`:
   `update/v3` answers the same older letter for every region and NV, seek the
   region-suffixed product name in Oxygen Updater; it hands back the signed CDN
   link the vendor service will not.
+
+## HONOR MagicPad 4 (YLE-W09), MagicOS 11.0.0.105(C431E10R103P1H2) — 6.12.58-android16-6-g09eda8c8505a-ab15950084-4k
+
+First Honor port, and the first 6.12.58 kernel outside OPPO. The tablet was
+named only by build string; nothing about the vendor's tooling was assumed, and
+the package turned out not to need its attestation-gated check API at all.
+
+### Getting the package
+
+Honor publishes no browsable index, but the CDN is anonymous:
+
+    http://update.hihonorcdn.com/TDS/data/bl/files/v{id}/f1/full/filelist.xml
+
+An id is one *package*, so a full build is three of them. The build string is
+the key, not a version number:
+
+    11.0.0.105(C431E10R103P1H2)
+      base     YLE-LGRP12-OVS 11.0.0.105            v927915  (6.63 GB)
+      cust     YLE-W09-CUST 11.0.0.10(C431)         v914260
+      preload  YLE-W09-PRELOAD 11.0.0.1(C431R103)   v914261
+
+Only the base zip has a `payload.bin`/kernel. `VERSION.mbn` inside each zip is
+the build string, so a candidate id can be classified without downloading it;
+`timerroot-port/honor/honor.py` (`list`/`find`/`sweep`/`probe`/`fetch`) does
+the sweep and the fetch, and writes the four partitions plus `Image`, `btf.bin`
+and `kernel_config`.
+
+The `blversion/v1/version/check` API is **not** a catalogue. It only answers the
+next hop for a device's current component versions, and for this build it
+demands HnPKI (`keyAttestation` + `deviceCertificate` from `oeminfo`) and
+returns `101003731` without it; with plausible but unattested fields it answers
+`101003404` ("ota packageInfo is not exist") for every model/version
+permutation tried, including `YLE-W09`, `YLE-W00`, `BRP-N21M` and `MBH-N49`.
+A miss there proves nothing. The CDN is the source of truth.
+
+### F1 — identify
+
+- Model `YLE-W09` (global/EEA `C431`); the China sibling `YLE-W00` (`C00`) is
+  the same `YLE` board on a different kernel branch and is not the port target.
+- `uname -r` `6.12.58-android16-6-g09eda8c8505a-ab15950084-4k`, 4K pages.
+- `begin_new_exec` order, from the disassembly:
+  `exec_task_namespaces` → **`posix_cpu_timers_exit` at 0xffffffc0806c5594**
+  → `exit_itimers` at `0xffffffc0806c55a4`. **Vulnerable**; the 6.12.112
+  reordering is not backported here.
+
+### F2 — factory artifacts
+
+| file | sha256 |
+|---|---|
+| `boot.img` | `c1c8f0204f925354bfadfcb2493ac7743aeb94d06559df7090973075a54230e6` |
+| `init_boot.img` | `87047e57f2f7c6f14f781d36ff218ebef9bc56acbe453ba92772939fdd3055db` |
+| `vendor_boot.img` | `f57213e8952b868529cde45b5504ef0fa83109d382dfe5c72c002738a2832565` |
+| `dtbo.img` | `40b99274d29cfb509067f789e9f235a15202ccfb331480db62b5571ea77b3c22` |
+
+- `boot.img` header v4 and the kernel member is **uncompressed**, so the raw
+  `Image` is 41 306 624 bytes
+  (`fe3ef36476044dcbdb0f281143793199edbbd75acd1d0fa401f35d99005bda6c`),
+  banner `Linux version 6.12.58-android16-6-g09eda8c8505a-ab15950084-4k
+  (kleaf@build-host)`, clang 19.0.1 `+pgo +bolt +lto +mlgo`.
+- `vmlinux-to-elf` recovered 124 253 symbols; carved `.BTF` 6 915 041 bytes at
+  `0x19ea3e4`, 10 996 structs.
+- Embedded `IKCFG_ST` config: `CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y`,
+  `CONFIG_ARM64_4K_PAGES=y`, `CONFIG_SLUB=y`, `CONFIG_SLAB_FREELIST_HARDENED=y`,
+  `CONFIG_SLAB_BUCKETS=y`, `CONFIG_DEBUG_INFO_BTF=y`, `CONFIG_PREEMPT=y`,
+  `CONFIG_SECURITY_LANDLOCK=y`, `CONFIG_ARM64_VA_BITS=39`.
+- `vendor_boot` sets `android_arch_task_struct_size=512` — in the **dtb**, not
+  the bootconfig text (14 occurrences, one per DT node), so a `strings` scan of
+  the 306-byte `bootconfig` file alone misses it.
+
+### F3 — the two call sites
+
+`posix_timers_cache` survives in `kallsyms` here (unlike the LTO OPPO build),
+and `init_posix_timers` is its only writer:
+
+    bl   __kmem_cache_create_args    ; w1 = 0x100, w3 = 0x2100
+    str  x0, [x8, #0x4f0]            ; posix_timers_cache = cache
+                                     ; 0xffffffc08279d4f0
+
+- `do_timer_create`: `bl kmem_cache_alloc_noprof` at `0xffffffc080517740`
+  → **`timer_site = 0xffffffc080517744`**. The twin at
+  `0xffffffc080517c20` loads `current->alloc_tag` (`[x20,#0x50]`) around the
+  call, so it is the profiling path.
+- `copy_process`: `bl kmem_cache_alloc_node_noprof` at `0xffffffc0801d743c`
+  → **`copy_process_low21 = 0x1d7440`**, with `x0` loaded from
+  `task_struct_cachep` at `0xffffffc0827747b8`.
+
+### F4 — cred / task geometry
+
+| constant | value | source |
+|---|---|---|
+| `timer_alloc` | `0x100` | `init_posix_timers` `mov w1, #0x100`; BTF `k_itimer` 0x100 |
+| `timer_node_off` | `0x78` | BTF `k_itimer.it` (+0x78) → `cpu_timer.node` (+0) |
+| `cred_req` | `0xb8` | BTF `cred` 0xb8 and `cred_init` `mov w1, #0xb8` |
+| `cred_alloc` | `0xc0` | `SLAB_HWCACHE_ALIGN` on a 0xb8 request |
+| `task_cred_off` | `0x900` | BTF `task_struct.cred` |
+| `task_alloc_bytes` | `0x1640` | BTF 0x1440 + dtb `android_arch_task_struct_size=512` |
+| `alloc_req_off` | `0x10` | BTF `trace_event_raw_kmem_cache_alloc`: `call_site` +0x8, `bytes_req` +0x18 |
+| `fullcap` | `0x1ffffffffff` | `cap_last_cap = 0x28` read from the image |
+
+`selinux_blob_off = 0x8`. The runtime `CONFIG_LSM` is
+`landlock,lockdown,yama,loadpin,safesetid,selinux,smack,tomoyo,apparmor,ipe,bpf`,
+and the static initialisers agree with that order:
+`landlock_blob_sizes.lbs_cred = 0x8` (`sizeof(landlock_cred_security)`),
+`selinux_blob_sizes.lbs_cred = 0x18` (`sizeof(task_security_struct)`), so
+landlock occupies `[0x0,0x8)` and SELinux `[0x8,0x20)`. `lsm_set_blob_sizes`
+was read as well: it aligns the running total up to 8 and stores back into each
+contributor's `lbs_cred`.
+
+### F5 — symbols
+
+`selinux_state 0xffffffc0827c69a0`, `panic_on_warn 0xffffffc08252afe0`,
+`root_user 0xffffffc082552370`, `init_user_ns 0xffffffc0825520f8`,
+`init_ucounts 0xffffffc082553d08`, `init_groups 0xffffffc082553838`.
+
+The `selinux_state` static is `0xffffffc0827c69a0`, the `-7` store lands on
+`enforcing` at bit 0 (BTF `selinux_state.enforcing` offset 0x0), and the
+in-image initialiser reads `enforcing=1`. `panic_on_warn` reads `0` and
+`root_user.usage` reads `1`, both as static initialisers should.
+
+### F6 — profile
+
+`conf/6.12.58-android16-6-g09eda8c8505a-ab15950084-4k.conf` is the profile.
+`--selfcheck` reports 0 failures in QEMU against the real Image, and reports the
+worst case honestly: last object `node 0x1f78`, cred end `0x2048` against a
+`0x2000` slab, so it spills on the final object and `run_plant` retries. That is
+the same shape as every other 4K/order-1 profile and is expected, not a defect.
+
+`slab_order = 1` is the static 4K guess; it is confirmed, not assumed. The
+vendor dtb describes eight CPU nodes, and booting the factory `Image` in QEMU
+with eight vCPUs and **no** `slub_min_order` hint made SLUB itself choose an
+order-1 `posix_timers_cache` (32 objects, 2 pages), not order 0 — which is what
+a 4-vCPU run of the same Image picks. `mass.py` normally pins the order with
+`slub_min_order=<conf slab_order>` so the VM reproduces the phone; that pin is
+why the sweep log shows order 1, so the unpinned 8-vCPU run is the evidence
+that the conf's number is the one this kernel derives on its own. F15 is still
+the authoritative check for a device whose online CPU count differs.
+
+### F7–F11 — QEMU against the factory Image
+
+| gate | result |
+|---|---|
+| slabinfo | pass — `posix_timers_cache` obj `0x100`, order 1, 32 objects (also reproduced without any `slub_min_order` hint at 8 vCPUs); `task_struct` obj `0x1640`, order 3, no rounding |
+| F7 `target` | pass |
+| F8 `ids` | pass (`a=330 f=328 n=1029`) |
+| F9 `probe` | pass (`recs=4096 kept=4096`) |
+| F10 `leak` | pass (512/512 votes) |
+| F11 `verify` | pass (`resuid=0/0/2000`, first attempt) |
+
+`logs/mp4.json` and `logs/6.12.58-android16-6-g09eda8c8505a-ab15950084-4k.*.log`
+hold the run. F12–F16 still need hardware.
+
+### Porting notes this build added
+
+- **An uncompressed kernel member is the easy case.** Honor's header v4
+  `boot.img` stores `Image` as-is, so `unpack_bootimg` → `Image` → carve `.BTF`
+  works without LZ4 or a vmlinux round-trip. Check `unpack_bootimg`'s
+  `kernel_size`/`header version` output before reaching for a decompressor.
+- **`android_arch_task_struct_size` can live only in the dtb.** The bootconfig
+  text is small and, on this build, does not carry the key; the dtb trailer
+  does, once per DT node. Scan the whole `dtb`, not the `bootconfig` file.

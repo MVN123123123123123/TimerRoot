@@ -227,6 +227,12 @@ From the factory image of that exact build:
    incomplete, not that the kernel lacks the extension. Verify
    `task_alloc_bytes` against the `vendor_boot` cmdline before trusting it.
 
+   The key may be in the **dtb only**, with the `bootconfig` text clean: the
+   Honor MagicPad 4's `vendor_boot` has a 306-byte bootconfig that does not
+   mention it while its `dtb` carries `android_arch_task_struct_size=512` once
+   per DT node. Grep the extracted `dtb`, not just `bootconfig`/`vendor
+   cmdline`, before concluding the firmware sets no extension.
+
    A kernel with **no BTF at all** still ports, but every geometry constant
    must then come from disassembly and static data. The 5.10.236 `garnet`
    build is the worked example: `cred` `0xa8` with a 4-byte `usage`, no
@@ -305,8 +311,30 @@ Log the hashes, symbol count and the three slabinfo lines.
   `btf.bin` out of it and writes the embedded `kernel_config`, because Honor's
   boot images are header v4 with an uncompressed kernel — the BTF carve works
   directly and no vmlinux round-trip is needed.
-- **Samsung** — the full firmware zip from SamMobile/Frija; the per-model
-  folders are listed in `timerroot-port/samsung/MANIFEST.md`.
+- **Samsung** — `timerroot-port/samsung/sam_fetch.py` for the S-series and
+  `sam_fetch_a.py` for the Galaxy A-series, both straight from FUS over
+  SMART 2.0 + HTTP Range + AES-ECB: no SamMobile/Frija mirror and no full
+  package download. The per-model folders are listed in
+  `timerroot-port/samsung/MANIFEST.md` (S-series) and `MANIFEST_A.md`
+  (A-series).
+
+  Device discovery uses `fota-cloud-dn.ospserver.net/firmware/<CSC>/<MODEL>/version.xml`,
+  which answers `<latest o="17">` with the newest build and its Android
+  version. Two things to know about it: a 403 is **deterministic per
+  (model, CSC) pair** — that pair is simply not served — so it means "try the
+  next CSC" and never "retry"; and the A-series model name is
+  `SM-A{y}{x}{d}{L}`, five characters after `SM-A` (`SM-A055F`, `SM-A276B`),
+  not four. Assuming `SM-A{y}{x}{L}` silently probes a matrix that does not
+  exist and finds nothing at any concurrency.
+
+  A-series packages are 8-12 GB and the AP tar is gzip (`method=8`), so the
+  members can only be walked in order. On most SKUs `boot.img.lz4` is the
+  first member and arrives within a second; on the A06 and A07 packages a
+  5-6 GB `super.img.lz4` comes first and the stream must be pulled through it
+  (~1-8 minutes each). The FUS file server answers **504 on long streams**,
+  so the fetch retries from the start rather than dropping the device.
+  `sam_fetch_a.py`'s `MAX_SKIP` and its `--android`/`--min-kernel` filters
+  cover both.
 - **OPPO / OnePlus** — `timerroot-port/fetch_boot.py`, which asks OPPO's
   `update/v3` check for the newest letter (`A`/`C`/`F` = Android 15/16/17) and
   range-reads `payload.bin`. The check is **not authoritative for every

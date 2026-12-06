@@ -458,6 +458,25 @@ ran F7-F11 as uid 2000.
 | iQOO 13 | PD2408 | `16.1.19.14.W10.V000L1` | `6.6.127-android15-8-g24b70dd1cb81-abogki543627741-4k` | `conf/6.6.127-android15-8-g24b70dd1cb81-abogki543627741-4k.conf` | verified in QEMU |
 | vivo X Fold5 | PD2436 | `17.2.13.20.W10.V000L1` | `6.1.172-android14-11-maybe-dirty` | `conf/dirty/6.1.172-android14-11-maybe-dirty.conf` | verified in QEMU |
 
+## Honor
+
+### MagicPad 4 — MagicOS 11.0.0.105 (C431), 6.12.58 (4K)
+
+The global and the China SKU of the same tablet are on different kernel
+branches; only the global build is ported. Its base, cust and preload packages
+are three separate zips on the anonymous Honor CDN, so the profile records the
+base package's build string.
+
+| Device | Model | Factory build | Security patch | Kernel | Profile | Status |
+|---|---|---|---|---|---|---|
+| HONOR MagicPad 4 | YLE-W09 (EEA) | `11.0.0.105(C431E10R103P1H2)` | `2026-09-01` | `6.12.58-android16-6-g09eda8c8505a-ab15950084-4k` | `conf/6.12.58-android16-6-g09eda8c8505a-ab15950084-4k.conf` | verified in QEMU |
+
+The China SKU (`YLE-W00`, `11.0.0.125(C00E2R104P1)`) is a sibling reference
+only: same board (`YLE`), same `task_struct`/`cred`/`k_itimer` geometry, but a
+different kernel (`6.12.81-android16-6-g890797cbdad4-abogki586174351-4k`) with
+its own banner and addresses, so it needs its own derivation before it can
+ship.
+
 ## realme
 
 | Device | Model | Factory build | Android build ID | Security patch | Kernel | Profile | Status |
@@ -696,7 +715,7 @@ not publish the value for that build; read the real value on a device with
   `cde87cd70206f21db4359aa1148f5f68e693ffefb11108dffde99c07c8c5ad88`
   respectively).
 
-### OPPO, vivo, realme and Meizu
+### OPPO, vivo, realme, Honor and Meizu
 
 - The OnePlus 13 (`CPH2653`, reported by the device as `OP5D55L1`, OxygenOS/
   ColorOS `17.0.0.102 (EX01)`) is a **full port** from its factory
@@ -728,6 +747,19 @@ not publish the value for that build; read the real value on a device with
   BTF made the cred scan miss every allocation (F10 silently leaked nothing).
   When deriving `cred_req`, cross-check the `mov w1, #…` at `cred_init`
   against BTF; the trace is the final word.
+- The Honor MagicPad 4 (`YLE-W09`, EEA `C431`) is the first Honor port. Its
+  build string decomposes into three separate CDN packages, and only the base
+  zip carries a kernel:
+  `11.0.0.105(C431E10R103P1H2)` = base `YLE-LGRP12-OVS 11.0.0.105`
+  (`v927915`), cust `YLE-W09-CUST 11.0.0.10(C431)` (`v914260`), preload
+  `YLE-W09-PRELOAD 11.0.0.1(C431R103)` (`v914261`). The kernel member in
+  `boot.img` is **uncompressed** (header v4), so the raw `Image` and `.BTF` come
+  straight out with no LZ4/vmlinux round-trip. `posixtimer_init` passes
+  `0x100`/flags `0x2100` to `__kmem_cache_create_args` (`timer_alloc 0x100`),
+  `copy_process_low21 0x1d7440`, `task_alloc_bytes 0x1440 + 0x200 = 0x1640`,
+  `selinux_blob_off 0x8`. It passes `selfcheck` with 0 failures and F7-F11 in
+  QEMU as uid 2000. The China `YLE-W00` sibling is on 6.12.81 with a different
+  banner and addresses and is not ported.
 - The two Pad mini profiles and the realme profile are imported vendor
   profiles from `rikumi/TimerRoot`. No factory image for them is in the port
   workspace, so F7-F11 could not be run: they pass the parser, release/page-size

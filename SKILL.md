@@ -218,6 +218,7 @@ harness in `work/qemu/` — PORT_LOG.md uses the absolute paths). Keep extracted
 | `timerroot-port/xiaomi/{summarize,verify_payloads}.py` | index the fetched banners and prove which devices share a byte-identical `Image` |
 | `timerroot-port/fetch_boot.py` | OPPO/OnePlus/realme + vivo: update-check resolve, then `boot`/`init_boot`/`vendor_boot`/`dtbo` by range |
 | `timerroot-port/honor/honor.py` | Honor/MagicOS: sweep the anonymous hihonorcdn id space, resolve a build string to its base/cust/preload zips, extract the same four partitions plus `Image`, `btf.bin` and the embedded kernel config |
+| `timerroot-port/samsung/sam_fetch_a.py` | Galaxy A-series: FOTA-discover every `SM-A{y}{x}{d}{L}` SKU, then pull `boot.img.lz4` from the AP tar over SMART 2.0 + range + AES-ECB; `--android`/`--min-kernel` filter, `unpack_a.py` builds `MANIFEST_A.md` |
 
 Google's image page only emits the `dl.google.com` URLs after the download
 terms are accepted, so a plain `requests.get` sees a consent page. Send the
@@ -307,6 +308,12 @@ instead of a silent zero. Treat that warning as a hard stop: re-derive with
 the `.img` before writing the conf. Samsung's `vendor_boot.img.lz4` is
 decompressed automatically; a supplied image that cannot be unpacked is now a
 derivation error, not a zero extension.
+
+The key can be in the **dtb and nowhere else**. Honor's MagicPad 4 ships a
+306-byte `bootconfig` with no such key while its `dtb` carries
+`android_arch_task_struct_size=512` once per DT node, so a `strings` scan of
+`bootconfig` alone "proves" no extension and loses `0x200` of
+`task_alloc_bytes`. Grep the extracted `dtb` too before writing the conf.
 
 Also grab, from the running device (these are runtime facts, allowed):
 
