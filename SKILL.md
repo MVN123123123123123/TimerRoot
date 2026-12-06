@@ -216,6 +216,8 @@ harness in `work/qemu/` — PORT_LOG.md uses the absolute paths). Keep extracted
 | `timerroot-port/pixel/fetch_boot.py` | Pixel: `boot.img` + `kernel_16k` + `vendor_boot.img` + `init_boot.img` + `dtbo.img` out of the factory zip by HTTP range |
 | `timerroot-port/xiaomi/fetch_xi.py` | Xiaomi/Redmi/POCO: all three partitions in one pass from a HyperOS **full** OTA, plus a per-device `manifest.json` with hashes |
 | `timerroot-port/xiaomi/{summarize,verify_payloads}.py` | index the fetched banners and prove which devices share a byte-identical `Image` |
+| `timerroot-port/fetch_boot.py` | OPPO/OnePlus/realme + vivo: update-check resolve, then `boot`/`init_boot`/`vendor_boot`/`dtbo` by range |
+| `timerroot-port/honor/honor.py` | Honor/MagicOS: sweep the anonymous hihonorcdn id space, resolve a build string to its base/cust/preload zips, extract the same four partitions plus `Image`, `btf.bin` and the embedded kernel config |
 
 Google's image page only emits the `dl.google.com` URLs after the download
 terms are accepted, so a plain `requests.get` sees a consent page. Send the

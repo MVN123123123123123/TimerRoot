@@ -275,6 +275,36 @@ Log the hashes, symbol count and the three slabinfo lines.
   7-10 GB zip. Take the build the device actually runs — the CN build for
   CN-first models, otherwise the newest global/EEA one — because the banner,
   not the model name, is the identity.
+- **Honor / MagicOS** — `timerroot-port/honor/honor.py`. Honor publishes no
+  browsable index, but the CDN under `update.hihonorcdn.com/TDS/data/bl/files/`
+  is anonymous: `v{id}/f1/full/filelist.xml` names that id's zip and
+  `v{id}/f1/full/update_full_base.zip` is the base package (the only one with a
+  kernel). Ids are opaque and there is no list endpoint, so they come from
+  `honor.py sweep <lo> <hi> <filter>` once per family; an id space of ~80k
+  covers the whole catalogue. The `VERSION.mbn` member inside each zip is the
+  build string, so a package can be identified without downloading it.
+
+  Build strings are a tuple, not a single number:
+  `11.0.0.105(C431E10R103P1H2)` is base `11.0.0.105`, cust `11.0.0.10` (`E10`)
+  under `C431`, preload `R103`, hotpatch `P1`, `H2`. Base, cust and preload
+  are three separate zips at three separate ids. Beware that a `full_base` zip
+  is named the same for every device, so match on `VERSION.mbn`, never on the
+  filename; `update_full_cust_<model>_<market>.zip` and
+  `update_full_preload_<model>_<market>_R<n>.zip` do carry the model.
+
+  The `blversion/v1/version/check` API is **not** usable as a catalogue: it
+  answers only the next hop for a device's current component versions, and for
+  a build that is no longer current it demands HnPKI (`keyAttestation` +
+  `deviceCertificate` out of `oeminfo`, see rabits/honor-tools) and returns
+  HTTP 401 / `errCode 101003731` without it. With plausible-but-unattested
+  fields it returns `101003404` ("ota packageInfo is not exist") for every
+  device, so a miss there proves nothing about whether a package exists.
+  Treat the CDN as the source of truth.
+
+  `honor.py fetch` also unpacks `boot.img` into the raw `Image`, carves
+  `btf.bin` out of it and writes the embedded `kernel_config`, because Honor's
+  boot images are header v4 with an uncompressed kernel — the BTF carve works
+  directly and no vmlinux round-trip is needed.
 - **Samsung** — the full firmware zip from SamMobile/Frija; the per-model
   folders are listed in `timerroot-port/samsung/MANIFEST.md`.
 - **OPPO / OnePlus** — `timerroot-port/fetch_boot.py`, which asks OPPO's
