@@ -218,7 +218,7 @@ harness in `work/qemu/` — PORT_LOG.md uses the absolute paths). Keep extracted
 | `timerroot-port/xiaomi/{summarize,verify_payloads}.py` | index the fetched banners and prove which devices share a byte-identical `Image` |
 | `timerroot-port/fetch_boot.py` | OPPO/OnePlus/realme + vivo: update-check resolve, then `boot`/`init_boot`/`vendor_boot`/`dtbo` by range |
 | `timerroot-port/honor/honor.py` | Honor/MagicOS: sweep the anonymous hihonorcdn id space, resolve a build string to its base/cust/preload zips, extract the same four partitions plus `Image`, `btf.bin` and the embedded kernel config |
-| `timerroot-port/samsung/sam_fetch_a.py` | Galaxy A-series: FOTA-discover every `SM-A{y}{x}{d}{L}` SKU, then pull `boot.img.lz4` from the AP tar over SMART 2.0 + range + AES-ECB; `--android`/`--min-kernel` filter, `unpack_a.py` builds `MANIFEST_A.md` |
+| `timerroot-port/samsung/sam_fetch_a.py` | Galaxy A-series: FOTA-discover every `SM-A{y}{x}{d}{L}` SKU, then pull `boot.img.lz4` + `vendor_boot.img.lz4` from the AP tar over SMART 2.0 + range + AES-ECB; `fetch_a_all.py` batches it, `fetch_a_vendor.py` backfills vendor_boot, `--android`/`--min-kernel` filter, `unpack_a.py` builds `MANIFEST_A.md` |
 
 Google's image page only emits the `dl.google.com` URLs after the download
 terms are accepted, so a plain `requests.get` sees a consent page. Send the
@@ -796,6 +796,14 @@ profile without BTF.
   `PORT_LOG.md` — patch in that order, and apply only the levels a build
   actually needs (the Exynos 6.1 Images boot with the DEFEX skip alone; the
   Exynos 6.12 Images with `kdp_enable = 0`; the 6.6 family with four levels).
+  The A-series 6.6.118 A27/A36 builds need one more: their KPTI temp page
+  tables come from `rkp_ro_alloc_phys`, a wrapper whose whole body is
+  `_uh_call(0x8300_c001, …)`, not from a hypervisor *pointer* the `blr x8`
+  patch can redirect. With `x0 = 0` from the neutralised call, every KPTI
+  table is NULL and `map_kernel_text_segment` dies in
+  `create_kpti_ng_temp_pgd` at `arch/arm64/mm/mmu.c:220`. `mkshim.py` level 6
+  rewrites that wrapper into a `memblock_phys_alloc_range(0x1000, 0x1000, 0,
+  BOOTMEM_DEFAULT)` call, which is what `early_pgtable_alloc` does anyway.
   `rkp_init` still runs and `[DEFEX] Normal mode` still logs; some Samsung
   Images boot unmodified, so try that first.
 

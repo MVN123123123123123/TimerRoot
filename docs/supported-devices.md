@@ -285,15 +285,113 @@ Samsung devices use **Samsung mode** and the profiles in `conf/samsung/`. It is
 selected automatically on a Samsung device, or manually under
 **Settings -> Device mode**. See [Samsung mode](installation.md#samsung-mode).
 
+Samsung profiles are per **SKU**, not per marketing name: `conf/samsung/samsung-a376b-6.1.162.conf` is the Galaxy A37 sold in Europe, `samsung-a376u-6.1.162.conf` the US T-Mobile one. Two CSCs of the same model ship different `Image` payloads (they differ in the `ab<model>` banner and in ~900 `.text` regions), so there is one conf per firmware and no sharing.
+
+### Galaxy S series and legacy builds
+
 | Device | Model | Factory build | Android build ID | Security patch | Profile | Status |
 |---|---|---|---|---|---|---|
 | Galaxy S24 / S26 Ultra | SM-S921N / SM-S948U | — | — | — | `conf/samsung/samsung-s26u-6.1.162.conf` | untested |
 | Galaxy S24 FE | SM-S721B (Exynos 2400e) | `S721BXXUFEZJ6` (EUX) | — | 2026-10 | `conf/samsung/samsung-s24fe-6.1.162.conf` | verified in QEMU |
-| Galaxy A15 5G | SM-A1560 (`a15xzh`) | `A1560ZHSAEZG1` | `BP4A.251205.006` | 2026-07-05 | `conf/unsupported/samsung-a15xzh-5.15.189.conf` | unsupported by configuration |
+| Galaxy A15 5G (legacy) | SM-A1560 (`a15xzh`) | `A1560ZHSAEZG1` | `BP4A.251205.006` | 2026-07-05 | `conf/unsupported/samsung-a15xzh-5.15.189.conf` | unsupported by configuration |
 | Galaxy S23 | SM-S911B | `S911BXXUAGZIF` (EUX) | — | 2026-10-05 | `conf/unsupported/samsung-s23-5.15.197.conf` | unsupported by configuration |
 | Galaxy S23 FE | SM-S711B (Exynos 2200) | `S711BXXSJGZI6` (EUX) | — | 2026-10-05 | `conf/unsupported/samsung-s23fe-5.10.240.conf` | unsupported by configuration |
 | Galaxy S26 FE | SM-S741B | `S741BXXS3AZK1` (EUX) | — | 2026-11-05 | `conf/samsung/samsung-s26fe-6.6.127.conf` | verified in QEMU |
 | Galaxy S25 Edge | SM-S937B | `S937BXXUBDZJB` (EUX) | — | 2026-10-05 | `conf/samsung/samsung-s25edge-6.6.127.conf` | verified in QEMU |
+
+### Galaxy A series — 65 SKUs across five kernels
+
+Every profile below was derived from the factory `boot.img` fetched from Samsung FUS for that exact CSC, then booted in QEMU through its own throwaway shim (none of these Images boots unmodified). Each row passed F7–F11 **and** the Samsung endgame (`--samsung fake`: `DEFEX creds_hash[N] cleared` followed by `child report uid=0 euid=0`), so `defex_creds_hash` is verified and not merely derived. The security-patch column is read from the boot header's `os_patch_level`; `—` means the header carries none, not that the build is unpatched.
+
+### Galaxy A37 and A55 — 6.1.162 (Android 17)
+
+| Device | Model | CSC | Factory build | Security patch | Profile | Status |
+|---|---|---|---|---|---|---|
+| Galaxy A37 | SM-A3760 | TGY | `A3760ZHS7BZK1` | 2026-11 | `conf/samsung/samsung-a3760-6.1.162.conf` | verified in QEMU |
+| Galaxy A37 | SM-A376B | EUX | `A376BXXS7BZK1` | 2026-11 | `conf/samsung/samsung-a376b-6.1.162.conf` | verified in QEMU |
+| Galaxy A37 | SM-A376E | INS | `A376EXXS7BZK2` | 2026-11 | `conf/samsung/samsung-a376e-6.1.162.conf` | verified in QEMU |
+| Galaxy A37 | SM-A376N | KOO | `A376NKSS4BZK1` | 2026-11 | `conf/samsung/samsung-a376n-6.1.162.conf` | verified in QEMU |
+| Galaxy A37 | SM-A376U | TMB | `A376USQS7BZK1` | 2026-11 | `conf/samsung/samsung-a376u-6.1.162.conf` | verified in QEMU |
+| Galaxy A37 | SM-A376W | XAC | `A376WVLS7BZK1` | 2026-11 | `conf/samsung/samsung-a376w-6.1.162.conf` | verified in QEMU |
+| Galaxy A55 | SM-A5560 | TGY | `A5560ZHSJEZK2` | 2026-11 | `conf/samsung/samsung-a5560-6.1.162.conf` | verified in QEMU |
+| Galaxy A55 | SM-A556B | EUX | `A556BXXSJEZK2` | 2026-11 | `conf/samsung/samsung-a556b-6.1.162.conf` | verified in QEMU |
+| Galaxy A55 | SM-A556E | INS | `A556EXXSJEZK2` | 2026-11 | `conf/samsung/samsung-a556e-6.1.162.conf` | verified in QEMU |
+| Galaxy A55 | SM-A556S | SKC | `A556SKSSCEZK1` | 2026-11 | `conf/samsung/samsung-a556s-6.1.162.conf` | verified in QEMU |
+
+### Galaxy A27 and A36 — 6.6.118 (Android 17)
+
+| Device | Model | CSC | Factory build | Security patch | Profile | Status |
+|---|---|---|---|---|---|---|
+| Galaxy A27 | SM-A2760 | TGY | `A2760ZHS4BZK4` | 2026-11 | `conf/samsung/samsung-a2760-6.6.118.conf` | verified in QEMU |
+| Galaxy A27 | SM-A276B | EUX | `A276BXXS4BZK4` | 2026-11 | `conf/samsung/samsung-a276b-6.6.118.conf` | verified in QEMU |
+| Galaxy A27 | SM-A276U | CCT | `A276USQS4BZK5` | 2026-11 | `conf/samsung/samsung-a276u-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A3660 | TGY | `A3660ZHSBDZK4` | 2026-11 | `conf/samsung/samsung-a3660-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A366B | EUX | `A366BXXSDDZK4` | 2026-11 | `conf/samsung/samsung-a366b-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A366E | INS | `A366EXXSDDZK5` | 2026-11 | `conf/samsung/samsung-a366e-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A366N | KOO | `A366NKSSADZK3` | 2026-11 | `conf/samsung/samsung-a366n-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A366U | TMB | `A366USQSBDZK4` | 2026-11 | `conf/samsung/samsung-a366u-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A366W | XAC | `A366WVLSBDZK4` | 2026-11 | `conf/samsung/samsung-a366w-6.6.118.conf` | verified in QEMU |
+
+### Galaxy A25, A26, A34 and A56 — 6.6.127 (Android 17)
+
+| Device | Model | CSC | Factory build | Security patch | Profile | Status |
+|---|---|---|---|---|---|---|
+| Galaxy A25 | SM-A2560 | TGY | `A2560ZHUDFZJ8` | 2026-10 | `conf/samsung/samsung-a2560-6.6.127.conf` | verified in QEMU |
+| Galaxy A25 | SM-A256B | EUX | `A256BXXUEFZJ8` | 2026-10 | `conf/samsung/samsung-a256b-6.6.127.conf` | verified in QEMU |
+| Galaxy A25 | SM-A256E | INS | `A256EXXUEFZJ8` | 2026-10 | `conf/samsung/samsung-a256e-6.6.127.conf` | verified in QEMU |
+| Galaxy A25 | SM-A256N | KOO | `A256NKSSBFZK2` | 2026-11 | `conf/samsung/samsung-a256n-6.6.127.conf` | verified in QEMU |
+| Galaxy A25 | SM-A256U | CCT | `A256USQUEFZJ8` | 2026-10 | `conf/samsung/samsung-a256u-6.6.127.conf` | verified in QEMU |
+| Galaxy A26 | SM-A266M | ZTO | `A266MUBUCDZJ5` | 2026-10 | `conf/samsung/samsung-a266m-6.6.127.conf` | verified in QEMU |
+| Galaxy A34 | SM-A3460 | TGY | `A3460ZHSGGZK1` | 2026-11 | `conf/samsung/samsung-a3460-6.6.127.conf` | verified in QEMU |
+| Galaxy A34 | SM-A346B | EUX | `A346BXXSIGZK1` | 2026-11 | `conf/samsung/samsung-a346b-6.6.127.conf` | verified in QEMU |
+| Galaxy A34 | SM-A346E | INS | `A346EXXSHGZK1` | 2026-11 | `conf/samsung/samsung-a346e-6.6.127.conf` | verified in QEMU |
+| Galaxy A34 | SM-A346M | ZTO | `A346MUBUHGZJ8` | 2026-10 | `conf/samsung/samsung-a346m-6.6.127.conf` | verified in QEMU |
+| Galaxy A34 | SM-A346N | KOO | `A346NKSSGGZK2` | 2026-11 | `conf/samsung/samsung-a346n-6.6.127.conf` | verified in QEMU |
+| Galaxy A56 | SM-A5660 | TGY | `A5660ZHSFDZK1` | — | `conf/samsung/samsung-a5660-6.6.127.conf` | verified in QEMU |
+| Galaxy A56 | SM-A566B | EUX | `A566BXXSFDZK1` | — | `conf/samsung/samsung-a566b-6.6.127.conf` | verified in QEMU |
+| Galaxy A56 | SM-A566E | INS | `A566EXXSFDZK2` | — | `conf/samsung/samsung-a566e-6.6.127.conf` | verified in QEMU |
+| Galaxy A56 | SM-A566S | SKC | `A566SKSSBDZK1` | — | `conf/samsung/samsung-a566s-6.6.127.conf` | verified in QEMU |
+| Galaxy A56 | SM-A566W | XAC | `A566WVLSCDZK1` | — | `conf/samsung/samsung-a566w-6.6.127.conf` | verified in QEMU |
+
+### Galaxy A07, A15, A16, A17, A24 and A57 — 6.12.69 (Android 17)
+
+| Device | Model | CSC | Factory build | Security patch | Profile | Status |
+|---|---|---|---|---|---|---|
+| Galaxy A07 | SM-A075F | XSG | `A075FXXS7DZK3` | 2026-11 | `conf/samsung/samsung-a075f-6.12.69.conf` | verified in QEMU |
+| Galaxy A07 | SM-A075M | ZTO | `A075MUBU7DZJ5` | 2026-10 | `conf/samsung/samsung-a075m-6.12.69.conf` | verified in QEMU |
+| Galaxy A07 | SM-A077F | XSG | `A077FXXS2BZK1` | 2026-11 | `conf/samsung/samsung-a077f-6.12.69.conf` | verified in QEMU |
+| Galaxy A15 | SM-A155F | EUX | `A155FXXUCFZJ4` | 2026-10 | `conf/samsung/samsung-a155f-6.12.69.conf` | verified in QEMU |
+| Galaxy A15 | SM-A155M | ZTO | `A155MUBUCFZJ4` | 2026-10 | `conf/samsung/samsung-a155m-6.12.69.conf` | verified in QEMU |
+| Galaxy A15 | SM-A155N | KOO | `A155NKSSCEZK2` | 2026-11 | `conf/samsung/samsung-a155n-6.12.69.conf` | verified in QEMU |
+| Galaxy A16 | SM-A165F | EUX | `A165FXXUBEZJ7` | 2026-10 | `conf/samsung/samsung-a165f-6.12.69.conf` | verified in QEMU |
+| Galaxy A16 | SM-A165M | ZTO | `A165MUBUBEZJ7` | 2026-10 | `conf/samsung/samsung-a165m-6.12.69.conf` | verified in QEMU |
+| Galaxy A16 | SM-A165N | KOO | `A165NKSS9EZK1` | 2026-11 | `conf/samsung/samsung-a165n-6.12.69.conf` | verified in QEMU |
+| Galaxy A17 | SM-A175F | EUX | `A175FXXU7DZJ3` | 2026-10 | `conf/samsung/samsung-a175f-6.12.69.conf` | verified in QEMU |
+| Galaxy A17 | SM-A175N | KOO | `A175NKSS8DZK2` | 2026-11 | `conf/samsung/samsung-a175n-6.12.69.conf` | verified in QEMU |
+| Galaxy A24 | SM-A245N | KOO | `A245NKSSBGZK2` | 2026-11 | `conf/samsung/samsung-a245n-6.12.69.conf` | verified in QEMU |
+| Galaxy A57 | SM-A5760 | TGY | `A5760ZHS7BZK1` | — | `conf/samsung/samsung-a5760-6.12.69.conf` | verified in QEMU |
+| Galaxy A57 | SM-A576B | EUX | `A576BXXS7BZK1` | — | `conf/samsung/samsung-a576b-6.12.69.conf` | verified in QEMU |
+| Galaxy A57 | SM-A576S | SKC | `A576SKSS4BZK1` | — | `conf/samsung/samsung-a576s-6.12.69.conf` | verified in QEMU |
+| Galaxy A57 | SM-A576U | TMB | `A576USQS5BZK1` | — | `conf/samsung/samsung-a576u-6.12.69.conf` | verified in QEMU |
+| Galaxy A57 | SM-A576W | XAC | `A576WVLS7BZK1` | — | `conf/samsung/samsung-a576w-6.12.69.conf` | verified in QEMU |
+
+### Galaxy A06, A07 and A15 — 6.18.21 (Android 17)
+
+| Device | Model | CSC | Factory build | Security patch | Profile | Status |
+|---|---|---|---|---|---|---|
+| Galaxy A06 | SM-A066B | XME | `A066BXXU8DZJ7` | 2026-10 | `conf/samsung/samsung-a066b-6.18.21.conf` | verified in QEMU |
+| Galaxy A06 | SM-A066E | XSG | `A066EXXU8DZJ7` | 2026-10 | `conf/samsung/samsung-a066e-6.18.21.conf` | verified in QEMU |
+| Galaxy A06 | SM-A066M | ZTO | `A066MUBU9DZJ7` | 2026-10 | `conf/samsung/samsung-a066m-6.18.21.conf` | verified in QEMU |
+| Galaxy A07 | SM-A076B | XME | `A076BXXS6CZK4` | 2026-11 | `conf/samsung/samsung-a076b-6.18.21.conf` | verified in QEMU |
+| Galaxy A07 | SM-A076E | XSG | `A076EXXU5CZJ5` | 2026-10 | `conf/samsung/samsung-a076e-6.18.21.conf` | verified in QEMU |
+| Galaxy A07 | SM-A076M | ZTO | `A076MXXU5CZJ5` | 2026-10 | `conf/samsung/samsung-a076m-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A1560 | TGY | `A1560ZHUAFZJC` | 2026-10 | `conf/samsung/samsung-a1560-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156B | EUX | `A156BXXUBFZJC` | 2026-10 | `conf/samsung/samsung-a156b-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156E | INS | `A156EDXUAFZJC` | 2026-10 | `conf/samsung/samsung-a156e-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156L | LUC | `A156LKSSBEZK2` | 2026-11 | `conf/samsung/samsung-a156l-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156M | ZTO | `A156MUBUAFZJC` | 2026-10 | `conf/samsung/samsung-a156m-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156U | TMB | `A156USQUDFZJD` | 2026-10 | `conf/samsung/samsung-a156u-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156W | XAC | `A156WVLUCFZJD` | 2026-10 | `conf/samsung/samsung-a156w-6.18.21.conf` | verified in QEMU |
 
 The 6.1.162 Exynos builds (S24, S24+, S24 FE and the reference S26 Ultra)
 report the same `uname -r`, `6.1.162-android14-11`, with no model suffix, so
@@ -302,6 +400,13 @@ that sets `device_model` (and `android_release`) is selected only when
 `ro.product.model` matches — the S24 FE profile pins those two fields — while
 unpinned confs (like `samsung-s26u`) keep working as the release-only fallback
 for the older single-profile Samsung builds.
+
+The same collision shapes the A-series. The A37 and A55 6.1.162 builds also
+report a bare `6.1.162-android14-11`, so their ten profiles share a
+`release_prefix` and `device_model` is the only discriminator; the 6.6.118 A27
+and A36 builds likewise share one prefix per family pair. Where the suffix
+*is* present it carries the model (`abogkiA066BXXU8DZJ7-4k`), which is why
+every A-series `release_prefix` is pinned to the whole banner.
 
 ## Xiaomi and Redmi
 

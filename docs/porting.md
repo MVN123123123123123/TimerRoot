@@ -323,9 +323,9 @@ Log the hashes, symbol count and the three slabinfo lines.
   version. Two things to know about it: a 403 is **deterministic per
   (model, CSC) pair** — that pair is simply not served — so it means "try the
   next CSC" and never "retry"; and the A-series model name is
-  `SM-A{y}{x}{d}{L}`, five characters after `SM-A` (`SM-A055F`, `SM-A276B`),
-  not four. Assuming `SM-A{y}{x}{L}` silently probes a matrix that does not
-  exist and finds nothing at any concurrency.
+  `SM-A{y}{x}{d}{L}` — **three** digits after `SM-A` (`SM-A055F`, `SM-A276B`,
+  `SM-A566B`), not two. Building it as `SM-A{y}{x}{L}` probes a matrix that
+  does not exist and finds nothing at any concurrency.
 
   A-series packages are 8-12 GB and the AP tar is gzip (`method=8`), so the
   members can only be walked in order. On most SKUs `boot.img.lz4` is the
@@ -335,6 +335,18 @@ Log the hashes, symbol count and the three slabinfo lines.
   so the fetch retries from the start rather than dropping the device.
   `sam_fetch_a.py`'s `MAX_SKIP` and its `--android`/`--min-kernel` filters
   cover both.
+
+  Pull `vendor_boot.img.lz4` in the same pass: it follows `boot.img` in the
+  tar, carries `android_arch_task_struct_size` in its bootconfig trailer, and
+  on the 6.12/6.18 A-series kernels that value is **512** — so
+  `vendor_task_ext=512` and `task_alloc_bytes` are not the GKI default.
+  `fetch_a_vendor.py` backfills directories fetched before this was known.
+
+  Android 17 does **not** imply a 6.x kernel on the A line. As of Dec 2026 the
+  A16 (`SM-A166x`), A17 (`SM-A176x`), A26 (`SM-A266B`/`A266U`), A35
+  (`SM-A356x`) and A54 (`SM-A546x`) all ship Android 17 on
+  `5.15.197-android13`, and were dropped by the 6.1 floor. Check the banner,
+  never the Android version: `a_skus_dropped.json` records that verdict.
 - **OPPO / OnePlus** — `timerroot-port/fetch_boot.py`, which asks OPPO's
   `update/v3` check for the newest letter (`A`/`C`/`F` = Android 15/16/17) and
   range-reads `payload.bin`. The check is **not authoritative for every
