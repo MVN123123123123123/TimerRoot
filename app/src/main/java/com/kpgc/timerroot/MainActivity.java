@@ -9,6 +9,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -120,11 +121,24 @@ public class MainActivity extends Activity {
 
     private IUserService service;
     private boolean bound;
+    /** A bindUserService call is in flight, its callback has not landed yet. */
+    private boolean binding;
     private boolean rootOpen;
     private boolean downloading;
     private boolean autoRefreshRunning;
     private static boolean autoRefreshDone;
     private Runnable pendingServiceAction;
+    /** True while a Shizuku start attempt owns the button. */
+    private boolean shizukuStarting;
+    /** The next binder arrival should raise the permission dialog. */
+    private boolean askPermissionOnBind;
+    /** The binder kick was already tried for this start attempt. */
+    private boolean binderKicked;
+    /*
+     * MaterialAlertDialogBuilder builds the appcompat AlertDialog, not the
+     * framework one, and this file already imports the framework type.
+     */
+    private androidx.appcompat.app.AlertDialog roundTripDialog;
 
     private LinearLayout statusCard;
     private TextView statusTitle;
@@ -201,6 +215,7 @@ public class MainActivity extends Activity {
         public void onServiceConnected(ComponentName name, IBinder binder) {
             service = IUserService.Stub.asInterface(binder);
             bound = true;
+            binding = false;
             addLog("user service connected");
             refreshDetails();
             maybeAutoRefreshBeta();
@@ -226,6 +241,7 @@ public class MainActivity extends Activity {
         public void onServiceDisconnected(ComponentName name) {
             service = null;
             bound = false;
+            binding = false;
             addLog("user service disconnected");
             refreshDetails();
         }
@@ -292,6 +308,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+        attachShizukuListeners();
         showTab(0);
         refreshDetails();
         addLog("TimerRoot ready");
@@ -302,10 +319,98 @@ public class MainActivity extends Activity {
             /* Beta builds bind through the refresh path (it retries from
              * onServiceConnected); avoid a second bindUserService call here. */
             maybeAutoRefreshBeta();
-        } else if (safePing() && safePermission() == 0) {
+        } else if (safePing() && safePermission() == 0 && !binding && !bound) {
+            /* The sticky binder listener has already connected us if the
+             * binder was there at attach time; bindService() twice would leave
+             * two connections for one service. */
             bindService();
         }
     }
+
+    /**
+     * MainActivity is the only place the user can start Shizuku from, so it
+     * has to notice the binder arriving late. Without these listeners
+     * pingBinder() stays false for the whole process after a start: the
+     * Shizuku server pushes a binder only when a uid goes idle -> active or an
+     * app process starts, and a start triggered from inside this activity does
+     * neither.
+     */
+    private void attachShizukuListeners() {
+        try {
+            Shizuku.addBinderReceivedListenerSticky(binderReceivedListener);
+            Shizuku.addBinderDeadListener(binderDeadListener);
+            Shizuku.addRequestPermissionResultListener(permissionListener);
+        } catch (Throwable t) {
+            addLog("Shizuku listeners unavailable: " + t);
+        }
+    }
+
+    /**
+     * Binds the user service when the binder is there and access is granted.
+     * Everything queued waits for this: onServiceConnected() runs the pending
+     * action, and the service-connected callback is the single place that
+     * happens.
+     */
+    private void bindIfReady() {
+        if (!safePing() || safePermission() != 0) {
+            return;
+        }
+        if (service == null && !bound && !binding) {
+            bindService();
+        }
+    }
+
+    private void requestShizukuPermission() {
+        try {
+            Shizuku.requestPermission(REQUEST_CODE);
+            addLog("permission requested");
+        } catch (Throwable t) {
+            addLog("permission request failed: " + t);
+        }
+    }
+
+    private final Shizuku.OnBinderReceivedListener binderReceivedListener = () -> {
+        addLog("Shizuku binder received");
+        dismissRoundTripDialog();
+        refreshDetails();
+        /*
+         * The permission dialog only appears when a button asked for it: a
+         * sticky call at activity start would otherwise prompt on every launch
+         * just because the server happens to be alive.
+         */
+        if (askPermissionOnBind && safePermission() != 0) {
+            askPermissionOnBind = false;
+            requestShizukuPermission();
+            return;
+        }
+        bindIfReady();
+    };
+
+    private final Shizuku.OnBinderDeadListener binderDeadListener = () -> {
+        addLog("Shizuku binder lost");
+        binding = false;
+        bound = false;
+        service = null;
+        pendingServiceAction = null;
+        refreshDetails();
+    };
+
+    private final Shizuku.OnRequestPermissionResultListener permissionListener =
+            (code, grantResult) -> {
+                boolean granted = grantResult == PackageManager.PERMISSION_GRANTED;
+                addLog("Shizuku permission " + (granted ? "granted" : "denied"));
+                toast(granted ? "Shizuku access granted" : "Shizuku access denied");
+                if (granted) {
+                    bindIfReady();
+                } else {
+                    // Nothing queued behind a permission that was refused can
+                    // run; say so now instead of leaving it to a timeout.
+                    if (pendingServiceAction != null) {
+                        pendingServiceAction = null;
+                        toast("Shizuku access is required for that");
+                    }
+                }
+            };
 
     // ------------------------------------------------------------------ UI
 
@@ -1845,7 +1950,36 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * The one button a user presses to connect. It reports the state, starts
+     * Shizuku when it is not running, then waits for the binder, requests
+     * permission and binds the user service - in that order, because each step
+     * needs the one before it.
+     */
     private void showShizuku() {
+        if (shizukuStarting) {
+            toast("Starting Shizuku...");
+            return;
+        }
+        addLog(shizukuState());
+        if (safePing()) {
+            if (safePermission() != 0) {
+                requestShizukuPermission();
+                toast("Grant Shizuku access, then press again");
+                return;
+            }
+            if (service == null && !bound && !binding) {
+                bindService();
+                toast("Connecting to Shizuku...");
+                return;
+            }
+            toast("Shizuku is connected");
+            return;
+        }
+        startShizukuThenConnect();
+    }
+
+    private String shizukuState() {
         StringBuilder sb = new StringBuilder();
         try {
             sb.append("running: ").append(Shizuku.pingBinder()).append('\n');
@@ -1855,17 +1989,196 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             sb.append("Shizuku not available: ").append(t);
         }
-        addLog(sb.toString());
-        if (safePing() && safePermission() != 0) {
-            try {
-                Shizuku.requestPermission(REQUEST_CODE);
-                addLog("permission requested");
-            } catch (Throwable t) {
-                addLog("request failed: " + t);
-            }
-        } else if (safePing() && !bound) {
-            bindService();
+        return sb.toString();
+    }
+
+    /**
+     * Brings the server up and then finishes the connect once its binder
+     * arrives. Both waits are bounded, so a start that goes nowhere reports
+     * where it stopped instead of leaving the button spinning.
+     */
+    private void startShizukuThenConnect() {
+        if (!ShizukuStarter.installed(this)) {
+            addLog("Shizuku is not installed");
+            toast("Install Shizuku first");
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle("Shizuku is not installed")
+                    .setMessage("TimerRoot runs the exploit through Shizuku, and"
+                            + " Shizuku is not on this device.\n\n"
+                            + "Install it from github.com/RikkaApps/Shizuku/"
+                            + "releases, open it once and give it"
+                            + " wireless-debugging access, then press this"
+                            + " button again.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
         }
+        shizukuStarting = true;
+        askPermissionOnBind = true;
+        binderKicked = false;
+        toast("Starting Shizuku...");
+        addLog("Shizuku is not running - trying to start it");
+        new Thread(() -> {
+            ShizukuStarter.Result result = ShizukuStarter.start(this);
+            if (!result.output.isEmpty()) {
+                addLog("starter output: " + tailText(result.output));
+            }
+            addLog("start path " + result.path + ": " + result.detail);
+            boolean up = waitForBinder(result);
+            /*
+             * The round-trip question is decided here, on this thread: it costs
+             * an ADB probe, and a probe on the UI thread is a 15 s ANR window.
+             */
+            boolean serverUp = result.started
+                    && (up || ShizukuStarter.awaitServer(this, 5000));
+            ui.post(() -> {
+                shizukuStarting = false;
+                if (up) {
+                    toast("Shizuku started");
+                    refreshDetails();
+                    if (askPermissionOnBind && safePermission() != 0) {
+                        askPermissionOnBind = false;
+                        requestShizukuPermission();
+                    } else {
+                        bindIfReady();
+                    }
+                    return;
+                }
+                if (serverUp) {
+                    /*
+                     * The server is up but this process holds no binder: it
+                     * pushes one per pid, when that pid comes to the front, and
+                     * this process was already there when the server started.
+                     */
+                    addLog("shizuku_server is running but its binder has not"
+                            + " been delivered");
+                    toast("Finishing the Shizuku connection...");
+                    kickBinder();
+                    return;
+                }
+                askPermissionOnBind = false;
+                toast(result.started ? "Shizuku did not answer" : result.detail);
+                failShizuku(result);
+            });
+        }, "shizuku-start").start();
+    }
+
+    /**
+     * Asks Shizuku to push its binder again, without the user leaving the app.
+     *
+     * The server pushes the binder when a pid it has not pushed to before goes
+     * foreground - once per pid. TimerRoot started the server while it was
+     * already in front, so its own pid never made that transition. Leaving and
+     * returning would make one, but Android blocks a backgrounded app from
+     * bringing itself back (startActivity, moveTaskToFront and an alarm's
+     * PendingIntent all end in BAL_BLOCK), so the app makes a different pid go
+     * foreground instead: a transparent activity in a second process. The
+     * server addresses the push to the package, so this process receives it.
+     */
+    private void kickBinder() {
+        if (binderKicked) {
+            addLog("binder kick already tried; asking the user to switch apps");
+            showBinderRoundTripDialog();
+            return;
+        }
+        binderKicked = true;
+        toast("Finishing the Shizuku connection...");
+        addLog("shizuku_server is up but its binder was not pushed; bringing a"
+                + " second process to the front so the server pushes to it");
+        try {
+            startActivity(new Intent(this, BinderKickActivity.class));
+        } catch (Throwable t) {
+            addLog("helper process could not start: " + t);
+            showBinderRoundTripDialog();
+            return;
+        }
+        ui.postDelayed(() -> {
+            if (!safePing()) {
+                addLog("the helper process did not bring the binder");
+                showBinderRoundTripDialog();
+            }
+        }, 15000);
+    }
+
+    /**
+     * Last-resort instructions, shown only when the automatic kick failed.
+     * The gesture stays the same: leave, come back.
+     */
+    private void showBinderRoundTripDialog() {
+        dismissRoundTripDialog();
+        roundTripDialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("Shizuku is running")
+                .setMessage("Shizuku has started but has not handed TimerRoot"
+                        + " access yet, and the automatic reconnect did not"
+                        + " take.\n\n"
+                        + "Leave TimerRoot and come back once - home, then the"
+                        + " app icon or Recents - and it connects on its own:"
+                        + " no permission tap, no Shizuku app."
+                        + "\n\nThis happens once per start, not on every use.")
+                .setPositiveButton("OK", (d, w) -> roundTripDialog = null)
+                .setOnDismissListener(d -> roundTripDialog = null)
+                .show();
+    }
+
+    /**
+     * Clears the round-trip prompt once its advice has been followed, so the
+     * user is not left with a dialog telling them to do what they just did.
+     */
+    private void dismissRoundTripDialog() {
+        androidx.appcompat.app.AlertDialog dialog = roundTripDialog;
+        if (dialog != null && dialog.isShowing()) {
+            roundTripDialog = null;
+            dialog.dismiss();
+        }
+    }
+
+    private static final long START_BINDER_WAIT_MS = 40000;
+
+    /**
+     * Polls for the binder after a start attempt. The loopback channel lets
+     * the wait check whether the server process is actually there, which tells
+     * "still starting" apart from "never started", and lets a hopless wait end
+     * early instead of burning the full timeout.
+     */
+    private boolean waitForBinder(ShizukuStarter.Result result) {
+        final long began = System.currentTimeMillis();
+        final long deadline = began + START_BINDER_WAIT_MS;
+        boolean sawServer = false;
+        while (System.currentTimeMillis() < deadline) {
+            if (safePing()) {
+                return true;
+            }
+            if (result.started && !sawServer) {
+                sawServer = ShizukuStarter.serverRunning(this);
+                if (sawServer) {
+                    addLog("shizuku_server is up, waiting for its binder");
+                }
+            }
+            /*
+             * The server pushes at start if it is going to push at all. Once it
+             * is up and the binder is still missing a moment later, waiting on
+             * only delays the kick that does deliver it.
+             */
+            if (sawServer && System.currentTimeMillis() - began > 2500) {
+                return safePing();
+            }
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+        return safePing();
+    }
+
+    /**
+     * Drops the action a caller queued before starting Shizuku and explains
+     * why. A queued action that silently never runs is worse than a dialog:
+     * the button looks like it did nothing.
+     */
+    private void failShizuku(ShizukuStarter.Result result) {
+        pendingServiceAction = null;
+        showShizukuHelp(result);
     }
 
     private int safePermission() {
@@ -1877,22 +2190,61 @@ public class MainActivity extends Activity {
     }
 
     private void showShizukuHelp() {
+        showShizukuHelp(null);
+    }
+
+    /**
+     * The manual steps, for the case where no automatic path exists. The
+     * dialog names why, so "not working" turns into a specific next action
+     * instead of the same instructions every time.
+     */
+    private void showShizukuHelp(ShizukuStarter.Result result) {
+        StringBuilder message = new StringBuilder();
+        if (result != null && !result.detail.isEmpty()) {
+            message.append(result.detail).append("\n\n");
+        }
+        message.append("Start Shizuku by hand:\n\n")
+                .append("1. open the Shizuku app\n")
+                .append("2. use Start via wireless debugging (or pair over USB)\n")
+                .append("3. come back here and press the button again");
+        if (result != null && result.needsAuthorization) {
+            message.append("\n\nTimerRoot also has an ADB key waiting to be"
+                    + " authorized: it can only be approved from a computer"
+                    + " (adb devices) or from the prompt the device shows on"
+                    + " its own after a reboot.");
+        }
+        if (result != null && result.noPath) {
+            message.append("\n\n").append(
+                    "Once TimerRoot has a root shell or KernelSU, Settings ->"
+                            + " Install channel makes this button start Shizuku"
+                            + " by itself with no app switch.");
+        }
         new MaterialAlertDialogBuilder(this)
-                .setTitle("Shizuku is not running")
-                .setMessage("Start Shizuku first:\n\n"
-                        + "1. open the Shizuku app\n"
-                        + "2. use Start via wireless debugging (or pair over USB)\n"
-                        + "3. come back here and try again")
-                .setPositiveButton("OK", null)
+                .setTitle("Could not start Shizuku")
+                .setMessage(message.toString())
+                .setPositiveButton("Open Shizuku", (d, w) -> {
+                    if (!ShizukuStarter.openManager(this)) {
+                        toast("Shizuku is not installed");
+                    }
+                })
+                .setNegativeButton("Close", null)
                 .show();
     }
 
     private void prepare() {
         if (!safePing()) {
-            showShizukuHelp();
+            pendingServiceAction = this::prepare;
+            startShizukuThenConnect();
+            return;
+        }
+        if (safePermission() != 0) {
+            pendingServiceAction = this::prepare;
+            requestShizukuPermission();
+            toast("Grant Shizuku access, then press Prepare again");
             return;
         }
         if (service == null) {
+            pendingServiceAction = this::prepare;
             bindService();
             toast("Connecting to Shizuku...");
             return;
@@ -1969,17 +2321,14 @@ public class MainActivity extends Activity {
             return;
         }
         if (!safePing()) {
-            showShizukuHelp();
+            pendingServiceAction = this::downloadTimer;
+            startShizukuThenConnect();
             return;
         }
         if (safePermission() != 0) {
-            try {
-                Shizuku.requestPermission(REQUEST_CODE);
-                toast("Grant Shizuku permission, then press Download again");
-            } catch (Throwable t) {
-                addLog("permission request failed: " + t);
-                toast("Grant Shizuku permission first");
-            }
+            pendingServiceAction = this::downloadTimer;
+            requestShizukuPermission();
+            toast("Grant Shizuku access, then press Download again");
             return;
         }
         if (service == null) {
@@ -2074,7 +2423,14 @@ public class MainActivity extends Activity {
 
     private void runRoot() {
         if (service == null) {
-            addLog("bind the service first");
+            /*
+             * The dialog was opened with no service bound. Queue the run behind
+             * the connection instead of dropping it: pressing Get root shell is
+             * an ask to get root, and "bind the service first" in the log does
+             * nothing for the person who pressed it.
+             */
+            addLog("no user service yet - connecting first, then running");
+            withService(this::runRoot);
             return;
         }
         new Thread(() -> {
@@ -2162,7 +2518,8 @@ public class MainActivity extends Activity {
 
     private void runKsu() {
         if (service == null) {
-            addLog("bind the service first");
+            addLog("no user service yet - connecting first, then loading");
+            withService(this::runKsu);
             return;
         }
         if (effectiveSamsungMode()) {
@@ -4005,30 +4362,29 @@ public class MainActivity extends Activity {
             action.run();
             return;
         }
+        pendingServiceAction = action;
         if (!safePing()) {
-            showShizukuHelp();
+            startShizukuThenConnect();
             return;
         }
         if (safePermission() != 0) {
-            try {
-                Shizuku.requestPermission(REQUEST_CODE);
-                toast("Grant Shizuku permission, then try again");
-            } catch (Throwable t) {
-                addLog("permission request failed: " + t);
-            }
+            requestShizukuPermission();
+            toast("Grant Shizuku access, then try again");
             return;
         }
-        pendingServiceAction = action;
         bindService();
     }
 
     private void bindService() {
         try {
+            binding = true;
             Shizuku.bindUserService(serviceArgs(), connection);
             addLog("binding user service...");
         } catch (Throwable t) {
+            binding = false;
             pendingServiceAction = null;
             addLog("bind failed: " + t);
+            toast("Could not bind Shizuku: " + t);
         }
     }
 
@@ -4054,6 +4410,22 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             addLog("copy failed: " + t);
         }
+    }
+
+    /**
+     * Drops the Shizuku listeners when the activity goes away. They hold a
+     * reference to this instance and are static in the library, so a rotation
+     * would otherwise leak the old activity and keep firing into it.
+     */
+    @Override
+    protected void onDestroy() {
+        try {
+            Shizuku.removeBinderReceivedListener(binderReceivedListener);
+            Shizuku.removeBinderDeadListener(binderDeadListener);
+            Shizuku.removeRequestPermissionResultListener(permissionListener);
+        } catch (Throwable ignored) {
+        }
+        super.onDestroy();
     }
 
     private void addLog(String text) {

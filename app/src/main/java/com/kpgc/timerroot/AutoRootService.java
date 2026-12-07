@@ -14,8 +14,6 @@ import android.os.DeadObjectException;
 import android.os.IBinder;
 import android.os.PowerManager;
 
-import java.security.KeyPair;
-import java.security.interfaces.RSAPublicKey;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -54,7 +52,6 @@ public class AutoRootService extends Service {
     /** High-importance channel so the status notification may use a full-screen intent. */
     private static final String CHANNEL_BOOT = "auto_root_boot";
     private static final int NOTIFICATION_ID = 41;
-    private static final String SHIZUKU_PACKAGE = "moe.shizuku.privileged.api";
 
     private Thread worker;
     private PowerManager.WakeLock wakeLock;
@@ -1190,48 +1187,23 @@ public class AutoRootService extends Service {
      * The server daemonizes, so its pid is not a child of the starter call.
      */
     private boolean shizukuServerRunning() {
-        try {
-            KeyPair pair = AutoRoot.keyPair(this);
-            AdbLocal.Result result = AdbLocal.shell("127.0.0.1", AutoRoot.adbPort(this),
-                    pair.getPrivate(), (RSAPublicKey) pair.getPublic(),
-                    "pidof shizuku_server", 15000);
-            return result.finished && result.output.trim().matches("[0-9]+");
-        } catch (Throwable t) {
-            return false;
-        }
+        return ShizukuStarter.serverRunning(this);
     }
 
     /**
      * Runs Shizuku's own starter as the shell user over adbd. This is exactly
      * what Shizuku's wireless-debugging boot path does, except the port is
-     * fixed (persist.adb.tcp.port) and comes from adb_keys, not mDNS.
+     * fixed (persist.adb.tcp.port) and comes from adb_keys, not mDNS. su is
+     * not attempted: the boot path has nobody to answer its prompt.
      */
     private String startShizuku() {
-        try {
-            KeyPair pair = AutoRoot.keyPair(this);
-            String command = "P=$(pm path " + SHIZUKU_PACKAGE + " | head -n1 | cut -d: -f2); "
-                    + "D=$(dirname \"$P\"); "
-                    + "L=$(ls \"$D\"/lib/*/libshizuku.so 2>/dev/null | head -n1); "
-                    + "echo \"apk=$P\"; echo \"lib=$L\"; "
-                    + "[ -x \"$L\" ] || { echo NO_STARTER; exit 1; }; "
-                    + "\"$L\" --apk=\"$P\"; echo STARTER_DONE";
-            AdbLocal.Result result = AdbLocal.shell("127.0.0.1", AutoRoot.adbPort(this),
-                    pair.getPrivate(), (RSAPublicKey) pair.getPublic(),
-                    command, 45000);
-            String output = result.output == null ? "" : result.output.trim();
-            log("adb starter raw: " + (output.isEmpty() ? "(no output)" : tail(output)));
-            if (result.needsAuthorization) {
-                return "TimerRoot's ADB key is not authorized yet - connect it once"
-                        + " from a computer or tap Allow on the device";
-            }
-            if (result.finished) {
-                return "launched";
-            }
-            String error = result.error == null ? "no response" : result.error;
-            return "adb: " + error + (output.isEmpty() ? "" : " / " + output);
-        } catch (Throwable t) {
-            return "adb failed: " + t;
+        ShizukuStarter.Result result = ShizukuStarter.start(this, false);
+        log("adb starter raw: " + (result.output.isEmpty()
+                ? "(no output)" : tail(result.output)));
+        if (result.started) {
+            return "launched";
         }
+        return result.detail;
     }
 
     private IUserService bindUserService() {

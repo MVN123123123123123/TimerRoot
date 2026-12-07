@@ -51,10 +51,29 @@ Shizuku stops on every reboot, so this is step one each time.
 3. Open **TimerRoot** and allow Shizuku access (**Allow all the time**).
    The status card turns **Ready**.
 
-If the card stays **Not connected**, press **Shizuku** under *Tools* on the
-Home tab, or **Check & grant access** in Settings. That logs the binder and
-permission state, requests the permission if needed, and binds the user
-service.
+**Check & grant access** (Settings) and **Shizuku** (Home, under *Tools*) do
+more than report state: when Shizuku is not running they start it, wait for its
+binder, request the permission and then bind the user service — no trip to the
+Shizuku app and no manual reconnect. Two start paths are tried:
+
+- **adb** — TimerRoot's own ADB channel to `127.0.0.1` on
+  `persist.adb.tcp.port`, running Shizuku's `libshizuku.so` exactly as the
+  manager's wireless-debugging start does. Needs **Install channel** done once.
+- **su** — KernelSU's `su` runs the same starter as uid 0, which is Shizuku's
+  root launch mode. Needs a root manager that authorizes TimerRoot.
+
+When neither path is available the dialog names which one failed and offers
+**Open Shizuku**, so the manual start is one tap away. The log records the path
+that was tried, the starter output, and whether `shizuku_server` came up.
+
+Starting Shizuku from inside TimerRoot leaves one gap: Shizuku hands its binder
+to an app when that app's process comes to the front, and this one was already
+there. The app closes that gap itself by bringing a second, invisible process
+of its own to the front, which makes the server push; the connection then
+completes with no user action.
+
+Permission is requested once per press, and the result is handled: granting it
+binds the service immediately instead of waiting for the next launch.
 
 ## 3. Install the exploit binary
 Install it from the app after Shizuku is connected, under **Settings -> Exploit**:
@@ -250,7 +269,10 @@ auto-root/restart decisions. **Copy** puts the buffer on the clipboard;
 
 **Shizuku**
 
-- **Check & grant access** — the same check as the Home tool.
+- **Check & grant access** — starts Shizuku when it is not running (over the
+  local ADB channel, or through KernelSU's `su`), waits for the binder,
+  requests the permission and binds the user service. The same action as the
+  Home tool.
 
 **Exploit**
 
@@ -472,7 +494,9 @@ the `TIMER_SAMSUNG=1` marker instead of passing `--samsung` to an old build.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Card stays **Not connected** | Shizuku stopped or permission denied | Start Shizuku, then **Shizuku** / **Check & grant access** and allow access |
+| Card stays **Not connected** | Shizuku stopped, no start path, or permission denied | Press **Shizuku** / **Check & grant access**; it starts Shizuku and requests access. If it reports no path, install the channel once (needs root) or start Shizuku from its app |
+| **Could not start Shizuku** — no path | Neither the ADB channel nor `su` is available | Do **Settings -> Install channel** (needs a root shell or KernelSU), or tap **Open Shizuku** and use wireless debugging |
+| **Could not start Shizuku** — key not authorized | `adb_keys` has no TimerRoot key yet | Authorize it once over USB (`adb devices`) or accept the prompt the device shows after a reboot |
 | App refuses to run / no profile | No `conf/` matches `uname -r` and page size | Check `uname -r`, `getconf PAGESIZE`; add a profile (see [Supported devices](supported-devices.md), [SKILL.md](../SKILL.md)) |
 | **Prepare binary** does nothing useful | APK has no bundled `assets/timer` | Use **Download exploit**, or build the binary and rebuild the app |
 | A new binary broke the exploit | The update changed behaviour or targets the wrong build | **Settings -> Binary backups**, then **Restore** a copy that worked |
