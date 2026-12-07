@@ -582,7 +582,17 @@ public class AutoRootService extends Service {
             return "installed exploit rejected for this kernel: " + target.trim();
         }
 
-        boolean samsung = AutoRoot.isSamsungMode(this);
+        /*
+         * The service has the pin, so ask it which endgame it will actually
+         * run: a chosen Samsung profile overrides the stored mode, and a
+         * chosen generic one cancels it.
+         */
+        boolean samsung;
+        try {
+            samsung = service.isSamsungMode();
+        } catch (Throwable t) {
+            samsung = AutoRoot.isSamsungMode(this);
+        }
         if (samsung) {
             String problem = AutoRoot.samsungManagerProblem(this);
             if (problem != null) {

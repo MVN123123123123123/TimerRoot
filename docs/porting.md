@@ -688,8 +688,8 @@ Gate F6 is: 0 validator errors, 0 selfcheck failures, correct `target` output,
 wrong banner refused.
 
 The app-side profile rules (release matching, the dirty identity gate, the
-pinned-profile mode check and the `# Device:` label reader) have their own
-off-device test, which also re-validates every shipped profile against the
+pinned-profile mismatch report and the `# Device:` label reader) have their
+own off-device test, which also re-validates every shipped profile against the
 loader's required fields:
 
 ```sh

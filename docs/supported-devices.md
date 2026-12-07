@@ -914,26 +914,22 @@ The rules above decide automatically, and they fail closed. When a kernel
 cannot be identified that way — a vendor build tagged `-maybe-dirty`, or the
 several Exynos models that all report `6.1.162-android14-11` — pick the
 profile in the app under **Settings -> Kernel profile -> Choose profile**. The
-list shows every published profile with its device label, release banner,
-page size and identity pin, and marks the one automatic selection would use
-(computed by the same routine a run uses, so the two cannot disagree).
+list is split into **Dirty kernels**, **Samsung** and **Normal** (stock GKI
+plus imported confs), shows every published profile with its device label,
+release banner, page size and identity pin, and marks the one automatic
+selection would use (computed by the same routine a run uses, so the two cannot
+disagree).
 
-A pinned profile overrides the `device_model` / `android_release` / `sdk_int`
-check, because the device's inability to identify itself is exactly the
-situation the pin exists for. Two things are still enforced:
-
-- the pinned profile's mode must match the endgame being used — a Samsung
-  profile needs Samsung mode and a generic one forbids it, so the list only
-  offers the group the current mode can run, and changing the mode clears a
-  pin it can no longer honour;
-- the release and page size must still match. The binary checks both itself
-  and refuses to run otherwise, so the app rejects such a pin up front and
-  falls back to automatic selection instead of wasting the attempt.
-
-A pin that was refused for either reason is written to the debug log as an
-`[override]` line, next to the profile the run actually used; an accepted pin
-that does not match the device identity is logged the same way, so a failed
-run still shows which profile was used and why. **Automatic** clears the pin.
+A pinned profile overrides everything: the `device_model` / `android_release` /
+`sdk_int` check, the Samsung mode toggle, and the release/page-size gate. The
+profile's own `samsung_mode` decides the endgame — a Samsung conf runs the
+DEFEX/KDP chain even with Samsung mode off, and a generic conf runs the plain
+chain even with it on. Every difference is written to the debug log as an
+`[override]` line instead of blocking the pin, so a wrong pick fails in the
+binary with the reason recorded rather than in the app with a dialog. The
+binary still enforces what it enforces itself: a profile whose release or page
+size cannot load is refused by `load_conf()`, and the log line says so before
+the attempt. **Automatic** clears the pin.
 
 **Import profile** adds one `.conf` from storage for a kernel the APK does not
 ship yet, so a new build can be tried without rebuilding the app. The text is

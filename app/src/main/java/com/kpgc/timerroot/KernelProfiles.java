@@ -24,7 +24,7 @@ final class KernelProfiles {
     static final class Profile {
         /** Path relative to the conf directory, e.g. "dirty/x.conf". */
         final String name;
-        /** "generic", "dirty" or "samsung". */
+        /** "generic", "dirty", "samsung" or "pushed". */
         final String kind;
         final String label;
         final String release;
@@ -40,8 +40,8 @@ final class KernelProfiles {
         final boolean automatic;
         /**
          * True when this profile's release and page size accept the running
-         * kernel. False means the binary would refuse it, so it can be listed
-         * and pinned but will never run on this device.
+         * kernel. False means the binary is expected to refuse it; the pin is
+         * still honoured, so the picker warns instead of hiding it.
          */
         final boolean matchesKernel;
 
@@ -99,21 +99,13 @@ final class KernelProfiles {
     static final class Catalog {
         final String runningRelease;
         final long runningPageSize;
-        final String deviceModel;
-        final String androidRelease;
-        final int sdkInt;
         final String override;
-        final boolean samsungMode;
         final List<Profile> profiles;
 
         Catalog(JSONObject root) {
             runningRelease = root.optString("running_release", "?");
             runningPageSize = root.optLong("running_page_size", 0);
-            deviceModel = root.optString("device_model", "?");
-            androidRelease = root.optString("android_release", "?");
-            sdkInt = root.optInt("sdk_int", 0);
             override = root.optString("override", "");
-            samsungMode = root.optBoolean("samsung_mode", false);
             List<Profile> list = new ArrayList<>();
             JSONArray array = root.optJSONArray("profiles");
             if (array != null) {
@@ -154,28 +146,11 @@ final class KernelProfiles {
             return null;
         }
 
-        List<Profile> ofKind(String kind) {
-            List<Profile> out = new ArrayList<>();
-            for (Profile p : profiles) {
-                if (p.kind.equals(kind)) {
-                    out.add(p);
-                }
-            }
-            return out;
-        }
-
         /** A one-line description of the current selection. */
         String summary() {
             Profile pinned = selected();
             if (pinned != null) {
-                /*
-                 * A pin the service refuses (mode changed, kernel updated) is
-                 * not what the run uses: it falls back to automatic. Say that
-                 * rather than naming a profile that will not run.
-                 */
-                return pinned.matchesKernel && pinned.samsung == samsungMode
-                        ? pinned.label
-                        : pinned.label + " (ignored - automatic instead)";
+                return pinned.label + " (pinned)";
             }
             Profile auto = automatic();
             if (auto != null) {

@@ -276,12 +276,13 @@ the automatic one — plus this device's kernel and page size and how many
 profiles are published.
 
 - **Choose profile** — pick the profile the exploit uses instead of letting
-  `uname -r` decide. Offers Samsung profiles in Samsung mode and generic +
-  dirty + imported ones otherwise, with each profile's device label, release
-  banner, page size and identity pin. The automatic choice is marked, and a
-  profile whose release or page size does not fit this kernel is marked and
-  cannot be pinned. Choosing one that merely is not the automatic choice asks
-  for confirmation and records the mismatch in the debug log.
+  `uname -r` decide. The list is grouped into Dirty kernels, Samsung and Normal
+  (stock GKI plus imports), with each profile's device label, release banner,
+  page size and identity pin. The pinned profile is highlighted and every group
+  header carries a count; the automatic choice is tagged. A pin overrides the
+  mode and the device checks, so every profile is selectable: differences are
+  written to the debug log, and the binary still refuses a profile whose release
+  or page size cannot load.
 - **Automatic** — clear the pin and return to matching on `uname -r`.
 - **Import profile** — add one `.conf` from storage for a kernel the app does
   not ship yet. The profile is validated against the fields the exploit

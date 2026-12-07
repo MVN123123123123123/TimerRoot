@@ -24,6 +24,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
@@ -122,10 +123,9 @@ public class UserService extends IUserService.Stub {
      * Profile pinned by the user in the app, as a path relative to
      * {@link #CONF_DIR} ("dirty/x.conf", "samsung/y.conf", "z.conf"), or null
      * for automatic selection. Passed over the binder because the shell user
-     * service cannot read the app's preferences. A manual pick is a
-     * deliberate override: it may run on a device whose identity pins do not
-     * match, and that mismatch is logged, but the profile's mode must still
-     * agree with the endgame actually being used.
+     * service cannot read the app's preferences. A manual pick overrides the
+     * mode and the device checks: the profile decides the endgame and any
+     * mismatch is logged, not refused.
      */
     private static volatile String profileOverride;
     /**
@@ -180,7 +180,26 @@ public class UserService extends IUserService.Stub {
         Log.i(TAG, "samsung mode=" + enabled);
     }
 
+    /**
+     * The endgame the service will actually run, which is not always the mode
+     * stored in the app: a pinned profile wins over it. A Samsung conf needs
+     * {@code --samsung} whatever the toggle says, and a generic conf forbids
+     * it, so the profile itself is the last word. A pin that names a missing
+     * file does not change the mode; the run falls back to automatic.
+     */
     private boolean samsungMode() {
+        String pinned = profileOverride;
+        if (!TextUtils.isEmpty(pinned)) {
+            File conf = resolveProfile(pinned);
+            if (conf.isFile()) {
+                return ProfileRules.isSamsungProfile(readConfFields(conf));
+            }
+        }
+        return configuredSamsungMode();
+    }
+
+    /** The mode the app sent, ignoring any pinned profile. */
+    private boolean configuredSamsungMode() {
         if (samsungOverride >= 0) {
             return samsungOverride == 1;
         }
@@ -1055,22 +1074,27 @@ public class UserService extends IUserService.Stub {
         }
 
         /*
-         * A profile the user picked wins over automatic selection, including
-         * over the dirty/ identity pins: the pick is a deliberate override for
-         * a kernel that cannot be identified from uname -r alone. The mode
-         * still has to agree with the endgame, otherwise the binary either
-         * rejects --samsung or silently drops the DEFEX chain, so a Samsung
-         * profile is only honoured in Samsung mode and a generic one only
-         * outside it.
+         * A profile the user picked wins over automatic selection and over
+         * the mode: the pick is a deliberate override for a kernel that cannot
+         * be identified, or for trying a profile the automatic rules would
+         * never choose. The profile's own samsung_mode decides the endgame,
+         * and every difference is logged rather than refused. The binary
+         * still enforces the release and page size, so a profile that cannot
+         * load fails there.
          */
         String pinned = profileOverride;
         pendingOverrideNote = null;
         if (!TextUtils.isEmpty(pinned)) {
             File conf = resolveProfile(pinned);
-            String problem = pinnedConfProblem(conf, samsung, release, pageSize);
+            String problem = ProfileRules.pinnedProblem(conf.isFile());
             if (problem == null) {
-                logOverrideUse(conf, release, pageSize, samsung);
-                return confArgFor(conf, samsung);
+                Map<String, String> fields = readConfFields(conf);
+                boolean pinSamsung = ProfileRules.isSamsungProfile(fields);
+                // Compare against the stored mode, not the pin-derived one,
+                // or a pin can never disagree with itself.
+                logOverrideUse(conf, fields, release, pageSize,
+                        configuredSamsungMode());
+                return confArgFor(conf, pinSamsung);
             }
             Log.w(TAG, "ignoring profile override " + pinned + ": " + problem);
             /*
@@ -1165,43 +1189,26 @@ public class UserService extends IUserService.Stub {
     }
 
     /**
-     * Checks a user-pinned conf before it is used. Unlike automatic
-     * selection, the identity pins are advisory here: the user picked this
-     * profile for a device whose kernel release does not identify it, so a
-     * mismatch is recorded in the debug log instead of refusing the run. The
-     * release and page size are still enforced by the binary itself, and the
-     * mode must match the endgame, which is the one thing that cannot be
-     * worked around.
-     *
-     * Returns the reason the pin cannot be used, or null when it can.
+     * Records how a pinned profile differs from the configured mode and the
+     * device. Nothing here refuses the pin; the profile is used as chosen and
+     * the note lands in the debug log so a failed run can be explained.
      */
-    private static String pinnedConfProblem(File conf, boolean samsung,
-                                            String release, long pageSize) {
-        return ProfileRules.pinnedProblem(conf.isFile(), readConfFields(conf),
-                samsung, release, pageSize);
-    }
-
-    /**
-     * Records how an accepted pin differs from what auto-selection wants. The
-     * release and page size matched by definition, since a pin that failed
-     * them is refused before it gets here, so the only difference left is the
-     * device identity the user deliberately overrode.
-     */
-    private static void logOverrideUse(File conf, String release,
-                                       long pageSize, boolean samsung) {
-        Map<String, String> fields = readConfFields(conf);
+    private static void logOverrideUse(File conf, Map<String, String> fields,
+                                       String release, long pageSize,
+                                       boolean samsung) {
         StringBuilder line = new StringBuilder("profile override: ")
                 .append(conf.getAbsolutePath())
                 .append(" (mode=").append(samsung ? "samsung" : "generic")
+                .append(", profile=")
+                .append(ProfileRules.isSamsungProfile(fields)
+                        ? "samsung" : "generic")
                 .append(", running=").append(release)
                 .append(", pagesize=").append(pageSize).append(')');
-        if (!TextUtils.isEmpty(fields.get("device_model"))
-                && !deviceIdentityMatches(fields)) {
-            line.append(" identity-mismatch(conf=")
-                    .append(fields.get("device_model")).append('/')
-                    .append(fields.get("android_release"))
-                    .append(", device=").append(Build.MODEL).append('/')
-                    .append(Build.VERSION.RELEASE).append(')');
+        List<String> notes = ProfileRules.pinnedMismatches(fields, samsung,
+                release, pageSize, Build.MODEL, Build.VERSION.RELEASE,
+                Build.VERSION.SDK_INT);
+        if (!notes.isEmpty()) {
+            line.append(" override=").append(TextUtils.join("; ", notes));
         }
         Log.i(TAG, line.toString());
         /*
@@ -1290,7 +1297,6 @@ public class UserService extends IUserService.Stub {
             root.put("android_release", Build.VERSION.RELEASE);
             root.put("sdk_int", Build.VERSION.SDK_INT);
             root.put("override", profileOverride == null ? "" : profileOverride);
-            root.put("samsung_mode", samsung);
             root.put("profiles", out);
             return root.toString();
         } catch (Throwable t) {
@@ -1361,16 +1367,6 @@ public class UserService extends IUserService.Stub {
      */
     private static String confLabel(File conf) {
         return ProfileRules.label(conf);
-    }
-
-    /**
-     * Identity gate for a dirty conf. The rules live in {@link ProfileRules}
-     * with the device values passed in, so the same code runs in the off-device
-     * test.
-     */
-    private static boolean deviceIdentityMatches(Map<String, String> fields) {
-        return ProfileRules.identityMatches(fields, Build.MODEL,
-                Build.VERSION.RELEASE, Build.VERSION.SDK_INT);
     }
 
     /**

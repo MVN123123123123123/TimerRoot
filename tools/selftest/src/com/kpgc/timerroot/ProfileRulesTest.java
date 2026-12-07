@@ -100,38 +100,45 @@ public final class ProfileRulesTest {
         Map<String, String> samsung = new HashMap<>(matching);
         samsung.put("samsung_mode", "1");
 
-        check("existing generic profile is usable in generic mode",
-                ProfileRules.pinnedProblem(true, matching, false, release, 4096) == null);
-        check("missing profile is refused",
-                ProfileRules.pinnedProblem(false, matching, false, release, 4096) != null);
-        check("generic profile is refused in Samsung mode",
-                ProfileRules.pinnedProblem(true, matching, true, release, 4096) != null);
-        check("Samsung profile is refused in generic mode",
-                ProfileRules.pinnedProblem(true, samsung, false, release, 4096) != null);
-        check("Samsung profile is usable in Samsung mode",
-                ProfileRules.pinnedProblem(true, samsung, true, release, 4096) == null);
+        check("an existing profile is usable",
+                ProfileRules.pinnedProblem(true) == null);
+        check("a missing profile is refused",
+                ProfileRules.pinnedProblem(false) != null);
 
-        // The pin is what lets a mismatched device run a profile at all, so
-        // identity pins must not be part of this decision.
+        // The pin overrides the mode and the device checks: differences are
+        // reported for the log, but they never make the pin unusable.
+        check("a generic pin in Samsung mode is only a logged difference",
+                !ProfileRules.pinnedMismatches(matching, true, release, 4096,
+                        "Pixel 7a", "16", 36).isEmpty());
+        check("a Samsung pin in generic mode is only a logged difference",
+                !ProfileRules.pinnedMismatches(samsung, false, release, 4096,
+                        "SM-S931B", "16", 36).isEmpty());
+        check("an agreeing profile has nothing to log",
+                ProfileRules.pinnedMismatches(matching, false, release, 4096,
+                        "Pixel 7a", "16", 36).isEmpty());
+        check("a release mismatch is logged",
+                !ProfileRules.pinnedMismatches(matching, false,
+                        "6.1.163-android14-12", 4096,
+                        "Pixel 7a", "16", 36).isEmpty());
+        check("a page size mismatch is logged",
+                !ProfileRules.pinnedMismatches(matching, false, release, 16384,
+                        "Pixel 7a", "16", 36).isEmpty());
+
         Map<String, String> pinnedIdentity = new HashMap<>(matching);
         pinnedIdentity.put("device_model", "SM-S948U");
         pinnedIdentity.put("android_release", "17");
-        check("identity pins do not block an explicit pin",
-                ProfileRules.pinnedProblem(true, pinnedIdentity, false, release, 4096) == null);
+        check("an identity mismatch is logged",
+                !ProfileRules.pinnedMismatches(pinnedIdentity, false, release,
+                        4096, "Pixel 7a", "16", 36).isEmpty());
 
-        // Release and page size are not overridable: load_conf() compares both
-        // itself and exits, so a pin that fails here could never run.
-        check("a release mismatch is refused even when pinned",
-                ProfileRules.pinnedProblem(true, matching, false,
-                        "6.1.163-android14-12", 4096) != null);
-        check("a page size mismatch is refused even when pinned",
-                ProfileRules.pinnedProblem(true, matching, false, release, 16384) != null);
         Map<String, String> noPage = new HashMap<>(matching);
         noPage.remove("page_size");
-        check("a profile without page_size is refused on a 16K kernel",
-                ProfileRules.pinnedProblem(true, noPage, false, release, 16384) != null);
-        check("a profile without page_size is accepted on a 4K kernel",
-                ProfileRules.pinnedProblem(true, noPage, false, release, 4096) == null);
+        check("a profile without page_size is a 4K profile",
+                ProfileRules.pinnedMismatches(noPage, false, release, 4096,
+                        "Pixel 7a", "16", 36).isEmpty());
+        check("a profile without page_size differs on a 16K kernel",
+                !ProfileRules.pinnedMismatches(noPage, false, release, 16384,
+                        "Pixel 7a", "16", 36).isEmpty());
     }
 
     /**

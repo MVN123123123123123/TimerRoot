@@ -501,10 +501,13 @@ in `,` or `/`). Without it the picker shows the bare file name.
 
 A kernel that `uname -r` cannot identify — a `-maybe-dirty` vendor build, or
 the several Exynos models sharing `6.1.162-android14-11` — is still usable: the
-user picks the profile under **Settings -> Kernel profile**, which overrides
-the `device_model`/`android_release`/`sdk_int` gate while the binary keeps
-enforcing release and page size. That, plus **Import profile**, means a conf
-change or a new port no longer needs an APK rebuild to be tried.
+user picks the profile under **Settings -> Kernel profile**, and that pin
+overrides the `device_model`/`android_release`/`sdk_int` gate and the Samsung
+mode toggle: the conf's own `samsung_mode` decides the endgame. Every
+difference is logged, not refused. The binary still enforces release and page
+size in `load_conf()`, so a pick that cannot load fails there. That, plus
+**Import profile**, means a conf change or a new port no longer needs an APK
+rebuild to be tried.
 
 `pcp_free`: set `1` when the kernel frees the order-1 slab through the PCP
 lists (no `mm_page_free` events); the reclaim then gates on `/proc/slabinfo`

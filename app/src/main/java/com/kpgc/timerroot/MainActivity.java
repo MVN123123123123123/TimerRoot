@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -22,16 +23,19 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Toast;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.button.MaterialButton;
@@ -149,6 +153,13 @@ public class MainActivity extends Activity {
     private TextView updateStatus;
     private TextView profileSelection;
     private volatile KernelProfiles.Catalog profileCatalog;
+    /** Open picker overlay; GONE unless the profile picker is on screen. */
+    private FrameLayout pickerHost;
+    private KernelProfiles.Catalog pickerCatalog;
+    private String pickerPinned;
+    /** The group page being shown, or null while the index is. */
+    private List<KernelProfiles.Profile> pickerGroup;
+    private String pickerGroupTitle;
     /** Guards the one re-stage attempt per session (see renderProfileSelection). */
     private volatile boolean restageTried;
     private TextView updateBannerTitle;
@@ -267,6 +278,18 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM);
         root.addView(bottom, barParams);
+
+        /*
+         * The profile picker is an overlay rather than a dialog: it covers
+         * the tabs, and Back means "up one page" while it is open.
+         */
+        pickerHost = new FrameLayout(this);
+        pickerHost.setBackgroundColor(cSurface);
+        pickerHost.setVisibility(View.GONE);
+        pickerHost.setClickable(true);
+        root.addView(pickerHost, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
         showTab(0);
@@ -467,11 +490,11 @@ public class MainActivity extends Activity {
                 compactButton("Remove import", v -> removeImportedProfile())));
         body.addView(profileCard);
         body.addView(spacer(12));
-        body.addView(hintCard("A chosen profile overrides the device checks "
-                + "the app applies to dirty and Samsung kernels. The release "
-                + "and page size are still verified by the binary, so a "
-                + "mismatched pick fails there instead of running with the "
-                + "wrong offsets. Automatic selection is fail-closed.\n\n"
+        body.addView(hintCard("A chosen profile overrides Samsung mode and every "
+                + "device check: it is the profile the exploit is handed. Any "
+                + "mismatch is logged instead of blocked, and the binary still "
+                + "refuses a profile whose release or page size cannot load. "
+                + "Automatic selection is fail-closed.\n\n"
                 + "Import adds one .conf from storage for a kernel the app "
                 + "does not ship yet, so a new build can be tried without a "
                 + "new APK. It is checked against the same required fields "
@@ -672,6 +695,24 @@ public class MainActivity extends Activity {
                 (cOnSurface & 0x00FFFFFF) | 0x1F000000));
         nav = bar;
         return bar;
+    }
+
+    /**
+     * Back closes the picker one page at a time. Android 13+ would otherwise
+     * finish the activity through the predictive-back dispatcher, which is why
+     * the manifest opts MainActivity out of it.
+     */
+    @Override
+    public void onBackPressed() {
+        if (pickerHost == null || pickerHost.getVisibility() != View.VISIBLE) {
+            super.onBackPressed();
+            return;
+        }
+        if (pickerGroup != null) {
+            renderPickerIndex();
+        } else {
+            closeProfilePicker();
+        }
     }
 
     private void showTab(int index) {
@@ -1727,7 +1768,7 @@ public class MainActivity extends Activity {
                     active ? cPrimaryContainer : cSurfaceContainer));
         }
         if (detailMode != null) {
-            detailMode.setText(AutoRoot.isSamsungMode(this)
+            detailMode.setText(effectiveSamsungMode()
                     ? "Samsung (DEFEX/KDP chain)" : "Generic (kernel conf)");
         }
         if (detailProfile != null) {
@@ -2008,7 +2049,7 @@ public class MainActivity extends Activity {
 
     private void confirmRoot() {
         String message;
-        if (AutoRoot.isSamsungMode(this)) {
+        if (effectiveSamsungMode()) {
             message = "Runs the Samsung DEFEX/KDP chain once.\n\n"
                     + "- Requires the diabl0w/KernelSU Samsung build\n"
                     + "- Clears the child's DEFEX creds_fast_hash entry\n"
@@ -2038,7 +2079,17 @@ public class MainActivity extends Activity {
         }
         new Thread(() -> {
             try {
-                boolean samsung = AutoRoot.isSamsungMode(this);
+                /*
+                 * The pin travels with the mode; the service prefers the pin,
+                 * so this also seeds the endgame a chosen profile implies.
+                 */
+                applySamsungModeToService();
+                boolean samsung;
+                try {
+                    samsung = service.isSamsungMode();
+                } catch (Throwable t) {
+                    samsung = AutoRoot.isSamsungMode(this);
+                }
                 if (samsung) {
                     String problem = AutoRoot.samsungManagerProblem(this);
                     if (problem != null) {
@@ -2114,7 +2165,7 @@ public class MainActivity extends Activity {
             addLog("bind the service first");
             return;
         }
-        if (AutoRoot.isSamsungMode(this)) {
+        if (effectiveSamsungMode()) {
             /*
              * Samsung has one chain, not two: `fake` does the fake cred,
              * DEFEX clear, SELinux and ksud late-load in a single plant.
@@ -2335,14 +2386,9 @@ public class MainActivity extends Activity {
         applySamsungModeToService();
         updateAutoRootUi();
         /*
-         * The picker only offers the group the endgame can run, so a mode
-         * change also changes which profiles are listed. A pin that the new
-         * mode cannot honour is dropped here rather than failing at run time.
-         */
-        /*
-         * Reconcile after the reload, not before: deciding whether the pin is
-         * a Samsung one needs the catalog, which a mode change may have to
-         * refetch.
+         * A pin survives a mode change on purpose: it overrides the toggle,
+         * so the mode flips underneath it and the run keeps the profile. The
+         * reload only refreshes which profiles are marked automatic.
          */
         loadProfileCatalog(this::reconcilePinnedProfile);
         addLog("Samsung mode " + (enabled ? "enabled" : "disabled")
@@ -2381,10 +2427,43 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Drops a pinned profile that the effective mode can no longer run: a
-     * Samsung profile needs Samsung mode, and a generic one forbids it. The
-     * service would refuse such a pin anyway; clearing it here keeps the
-     * Settings summary honest instead of showing a selection that is ignored.
+     * The endgame the run will use. A pinned profile overrides the Samsung
+     * toggle, so the flow that prepares the chain has to follow the profile
+     * too, not just the stored mode.
+     *
+     * This mirrors UserService.samsungMode() without a binder call: it is read
+     * from UI paths, and a synchronous transaction to the shell user service
+     * would block behind whatever the service is running. The catalog's
+     * {@code samsung} flag comes from the service's own conf parse, and a pin
+     * naming an unlisted profile falls back exactly as the service does.
+     */
+    private boolean effectiveSamsungMode() {
+        Boolean pinned = pinnedIsSamsung(AutoRoot.profileOverride(this));
+        return pinned != null ? pinned : AutoRoot.isSamsungMode(this);
+    }
+
+    /** Notes a pin that disagrees with the mode or this kernel; the pin wins. */
+    private void logPinnedProfileWarnings(KernelProfiles.Profile profile) {
+        boolean modeSamsung = AutoRoot.isSamsungMode(this);
+        if (profile.samsung != modeSamsung) {
+            addLog("profile " + profile.name + " overrides Samsung mode ("
+                    + (profile.samsung ? "Samsung" : "generic") + " profile, "
+                    + (modeSamsung ? "Samsung" : "generic") + " mode)");
+        }
+        if (!profile.matchesKernel) {
+            KernelProfiles.Catalog catalog = profileCatalog;
+            addLog("profile " + profile.name + " does not match this kernel ("
+                    + (catalog == null ? "unknown" : catalog.runningRelease)
+                    + ", " + (catalog == null
+                            ? "?" : catalog.runningPageSize / 1024)
+                    + "K pages); using it anyway - the binary may refuse it");
+        }
+    }
+
+    /**
+     * Only reports a pin the catalog can no longer see. Clearing it here would
+     * silently undo an override; the service falls back on its own and logs
+     * why, and the next run may still restore an imported copy.
      */
     private void reconcilePinnedProfile() {
         String pinned = AutoRoot.profileOverride(this);
@@ -2392,22 +2471,9 @@ public class MainActivity extends Activity {
             return;
         }
         KernelProfiles.Catalog catalog = profileCatalog;
-        boolean wantSamsung = AutoRoot.isSamsungMode(this);
-        Boolean samsungPin = pinnedIsSamsung(pinned);
-        if (samsungPin != null && samsungPin != wantSamsung) {
-            AutoRoot.setProfileOverride(this, null);
-            applySamsungModeToService();
-            addLog("cleared profile pin " + pinned + ": the mode changed");
-            renderProfileSelection();
-            applyDetails();
-            return;
-        }
         if (catalog != null && catalog.find(pinned) == null) {
-            AutoRoot.setProfileOverride(this, null);
-            applySamsungModeToService();
-            addLog("cleared profile pin " + pinned + ": it is no longer published");
-            renderProfileSelection();
-            applyDetails();
+            addLog("profile pin " + pinned + " is not published; the service"
+                    + " falls back to automatic until it is restored");
         }
     }
 
@@ -2473,17 +2539,11 @@ public class MainActivity extends Activity {
         if (pinned != null) {
             if (chosen != null) {
                 sb.append("Pinned: ").append(chosen.label);
-                if (!chosen.automatic) {
-                    sb.append("\nNot the automatic choice for this device.");
-                }
                 if (!chosen.matchesKernel) {
-                    /*
-                     * The service refuses this pin and falls back, so say it
-                     * here instead of leaving the summary claiming a profile
-                     * the next run will not use.
-                     */
-                    sb.append("\nDoes not match this kernel - the next run"
-                            + " falls back to automatic.");
+                    sb.append("\nOverrides the device checks, but does not match"
+                            + " this kernel - the binary may refuse it.");
+                } else if (chosen.samsung != AutoRoot.isSamsungMode(this)) {
+                    sb.append("\nOverrides Samsung mode.");
                 }
             } else {
                 sb.append("Pinned profile is missing: ").append(pinned);
@@ -2513,7 +2573,10 @@ public class MainActivity extends Activity {
         profileSelection.setText(sb.toString());
     }
 
-    /** Opens the picker: Samsung models first, then dirty, then generic. */
+    /**
+     * Opens the picker. Every published profile is offered: a pin overrides
+     * the mode, so hiding a group would only hide part of the override.
+     */
     private void showProfilePicker() {
         if (service == null) {
             toast("Connect Shizuku first - the profile list lives on the device");
@@ -2525,85 +2588,648 @@ public class MainActivity extends Activity {
                 toast("Could not read the profile list");
                 return;
             }
-            /*
-             * Samsung profiles only run with the DEFEX endgame, and generic
-             * ones never run under it, so the list shows the group that the
-             * current mode can actually use. Offering the other group would
-             * only produce a profile the binary refuses.
-             */
-            showProfilePicker(catalog, catalog.samsungMode ? "samsung" : "generic");
+            showProfilePicker(catalog);
         });
     }
 
-    private void showProfilePicker(KernelProfiles.Catalog catalog, String mode) {
-        boolean samsungMode = "samsung".equals(mode);
-        List<KernelProfiles.Profile> list = new ArrayList<>();
-        String title;
-        /*
-         * Group by what the conf declares, not by the directory it sits in:
-         * an imported profile is staged under pushed/ but can be a Samsung one
-         * or a generic one, and only the declared mode decides whether the
-         * endgame can run it. Shipped profiles come first in their natural
-         * order (generic, then dirty), with the imported one last because it
-         * is the least likely and the most likely to be wrong for the device.
-         */
-        for (String kind : new String[]{"generic", "dirty", "samsung", "pushed"}) {
-            if (!samsungMode && "samsung".equals(kind)) {
-                continue;
-            }
-            for (KernelProfiles.Profile p : catalog.ofKind(kind)) {
-                if (p.samsung == samsungMode) {
-                    list.add(p);
-                }
-            }
+    /**
+     * Opens the picker over everything else. It is a view in the activity
+     * rather than a dialog: a dialog's window has to fight the activity for
+     * the system bars, and Back is dispatched to it before any key listener,
+     * which is exactly the button that has to mean "one level up" here.
+     */
+    private void showProfilePicker(KernelProfiles.Catalog catalog) {
+        pickerCatalog = catalog;
+        pickerPinned = AutoRoot.profileOverride(this);
+        pickerGroup = null;
+        renderPickerIndex();
+        // The tab bar is a sibling with an elevation of its own, so it is
+        // hidden rather than painted over: a picker that stops above it reads
+        // as a half-open sheet.
+        if (nav != null) {
+            nav.setVisibility(View.GONE);
         }
-        title = samsungMode ? "Samsung profile" : "Kernel profile";
-        if (list.isEmpty()) {
-            toast("No " + (samsungMode ? "Samsung " : "")
-                    + "profiles are published - press Prepare binary to"
-                    + " republish them");
+        pickerHost.setVisibility(View.VISIBLE);
+    }
+
+    private void closeProfilePicker() {
+        pickerGroup = null;
+        pickerCatalog = null;
+        pickerHost.setVisibility(View.GONE);
+        if (nav != null) {
+            nav.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private LinearLayout pickerPage() {
+        pickerHost.removeAllViews();
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(cSurface);
+        pickerHost.addView(page, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        return page;
+    }
+
+    /**
+     * The first page: what a run uses right now, the automatic entry, and one
+     * card per group. A shipped build publishes well over a hundred profiles,
+     * so a flat list buries two thirds of them below the fold; the group is
+     * the unit and its page holds the rows.
+     */
+    private void renderPickerIndex() {
+        pickerGroup = null;
+        KernelProfiles.Catalog catalog = pickerCatalog;
+        if (catalog == null) {
             return;
         }
+        List<KernelProfiles.Profile> dirty = new ArrayList<>();
+        List<KernelProfiles.Profile> samsung = new ArrayList<>();
+        List<KernelProfiles.Profile> normal = new ArrayList<>();
+        /*
+         * Group by what the conf declares, not by the directory it sits in:
+         * an imported profile is staged under pushed/ but is a Samsung one or
+         * a generic one, and only its own samsung_mode decides the endgame.
+         */
+        for (KernelProfiles.Profile p : catalog.profiles) {
+            if ("dirty".equals(p.kind)) {
+                dirty.add(p);
+            } else if (p.samsung) {
+                samsung.add(p);
+            } else {
+                normal.add(p);
+            }
+        }
+        sortProfileGroup(dirty, pickerPinned);
+        sortProfileGroup(samsung, pickerPinned);
+        sortProfileGroup(normal, pickerPinned);
 
-        String pinned = AutoRoot.profileOverride(this);
-        String[] labels = new String[list.size()];
-        for (int i = 0; i < list.size(); i++) {
-            KernelProfiles.Profile p = list.get(i);
-            StringBuilder line = new StringBuilder(p.label);
-            if (p.name.equals(pinned)) {
-                line.append("  ·  pinned");
-            } else if (p.automatic && pinned == null) {
-                line.append("  ·  automatic");
-            }
-            line.append('\n').append(shortBanner(p.banner()))
-                    .append("  ·  ").append(p.pages());
-            String identity = p.identity();
-            if (identity != null) {
-                line.append("  ·  ").append(identity);
-            }
-            /*
-             * The binary checks release and page size itself, so a profile
-             * that fails here can be pinned but never run. Saying so in the
-             * row is cheaper than a failed attempt under a parked process.
-             */
-            if (!p.matchesKernel) {
-                line.append("\nnot for this kernel (")
-                        .append(catalog.runningRelease).append(", ")
-                        .append(catalog.runningPageSize / 1024)
-                        .append("K pages)");
-            }
-            labels[i] = line.toString();
+        LinearLayout page = pickerPage();
+        page.addView(pickerHeader(null, "Kernel profile", "Choose a profile",
+                "Kernel " + catalog.runningRelease + " · "
+                        + catalog.runningPageSize / 1024 + "K pages · "
+                        + (effectiveSamsungMode() ? "Samsung chain"
+                                : "generic chain")));
+
+        LinearLayout body = pickerBody(page);
+        body.addView(pickerCurrentCard());
+        body.addView(spacer(10));
+        body.addView(pickerAutomaticRow());
+        body.addView(spacer(26));
+        body.addView(sectionLabel("Profiles"));
+        body.addView(spacer(10));
+
+        body.addView(pickerGroupCard("Dirty kernels",
+                "Vendor builds whose release string another device shares."
+                        + " Automatic selection also needs the model and"
+                        + " Android version to match; a pin does not.",
+                dirty, () -> openPickerGroup("Dirty kernels", dirty)));
+        body.addView(spacer(8));
+        body.addView(pickerGroupCard("Samsung",
+                "DEFEX/KDP profiles. Picking one runs the Samsung chain even"
+                        + " with Samsung mode off.",
+                samsung, () -> openPickerGroup("Samsung", samsung)));
+        body.addView(spacer(8));
+        body.addView(pickerGroupCard("Normal",
+                "Stock GKI profiles and imported confs. Picking one runs the"
+                        + " plain chain even with Samsung mode on.",
+                normal, () -> openPickerGroup("Normal", normal)));
+    }
+
+    private void openPickerGroup(String title,
+                                 List<KernelProfiles.Profile> profiles) {
+        pickerGroup = profiles;
+        pickerGroupTitle = title;
+        renderPickerGroup();
+    }
+
+    /** One group's own page, with a filter once the group is long enough. */
+    private void renderPickerGroup() {
+        KernelProfiles.Catalog catalog = pickerCatalog;
+        List<KernelProfiles.Profile> profiles = pickerGroup;
+        if (catalog == null || profiles == null) {
+            renderPickerIndex();
+            return;
+        }
+        LinearLayout page = pickerPage();
+        page.addView(pickerHeader(this::renderPickerIndex, "Kernel profile",
+                pickerGroupTitle, pickerGroupCounts(profiles)));
+
+        LinearLayout body = pickerBody(page);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        if (profiles.size() > 10) {
+            body.addView(pickerSearch(profiles, list));
+            body.addView(spacer(12));
+        }
+        body.addView(list);
+        fillProfileRows(list, profiles,
+                "No profile published in this group.");
+    }
+
+    /** The scrolling content of the current picker page. */
+    private LinearLayout pickerBody(LinearLayout page) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(6), dp(20), dp(24));
+        scroll.addView(body, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        page.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return body;
+    }
+
+    private LinearLayout pickerHeader(Runnable back, String eyebrow,
+                                      String title, String subtitle) {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(16), dp(14), dp(16), dp(6));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        if (back != null) {
+            top.addView(pickerHeaderButton("\u2190", back));
+            top.addView(hspace(8));
         }
 
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(title)
-                .setItems(labels, (d, which) -> {
-                    KernelProfiles.Profile picked = list.get(which);
-                    pinProfile(picked, catalog);
-                })
-                .setNegativeButton("Cancel", null)
-                .setNeutralButton("Automatic", (d, w) -> useAutomaticProfile())
-                .show();
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.addView(sectionLabel(eyebrow));
+        TextView name = new TextView(this);
+        name.setText(title);
+        name.setTextColor(cOnSurface);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        titles.addView(name);
+        top.addView(titles, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(pickerHeaderButton("\u2715", this::closeProfilePicker));
+        header.addView(top);
+
+        TextView sub = bodyText(subtitle);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        subParams.topMargin = dp(4);
+        // Line the subtitle up with the title when a back button shifts it.
+        subParams.leftMargin = back == null ? 0 : dp(44);
+        header.addView(sub, subParams);
+        return header;
+    }
+
+    private TextView pickerHeaderButton(String glyph, Runnable action) {
+        TextView view = new TextView(this);
+        view.setText(glyph);
+        view.setTextColor(cOnSurfaceVariant);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        view.setGravity(Gravity.CENTER);
+        view.setBackground(pressable(roundRect(cSurfaceContainerHigh, 18, 0)));
+        view.setOnClickListener(v -> action.run());
+        view.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
+        return view;
+    }
+
+    /**
+     * What a run will use right now. It anchors the page: the picker is the
+     * only place the override is visible, since the profile deliberately need
+     * not agree with the toggle above it.
+     */
+    private LinearLayout pickerCurrentCard() {
+        KernelProfiles.Catalog catalog = pickerCatalog;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundRect(cPrimaryContainer, 20, 0));
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+
+        TextView label = new TextView(this);
+        label.setText("IN USE");
+        label.setTextColor(cOnPrimaryContainer);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setLetterSpacing(0.14f);
+        card.addView(label);
+        card.addView(spacer(6));
+
+        KernelProfiles.Profile chosen = catalog.find(pickerPinned);
+        String line;
+        String detail;
+        if (chosen != null) {
+            line = chosen.label;
+            detail = "Picked by you. A run uses it whatever the toggle says,"
+                    + " and runs the " + (chosen.samsung ? "Samsung" : "plain")
+                    + " chain.";
+        } else if (pickerPinned != null) {
+            line = pickerPinned + " (missing)";
+            detail = "The file is not published any more, so a run falls back"
+                    + " to automatic selection.";
+        } else {
+            KernelProfiles.Profile auto = catalog.automatic();
+            line = auto == null ? "No automatic match" : auto.label;
+            detail = auto == null
+                    ? "Nothing published accepts this kernel. Pin a profile to"
+                            + " try one anyway."
+                    : "Matched on release and page size, failing closed.";
+        }
+
+        TextView title = new TextView(this);
+        title.setText(line);
+        title.setTextColor(cOnPrimaryContainer);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLineSpacing(dp(2), 1f);
+        card.addView(title);
+        card.addView(spacer(5));
+
+        TextView hint = new TextView(this);
+        hint.setText(detail);
+        hint.setTextColor(cOnPrimaryContainer);
+        hint.setAlpha(0.82f);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        hint.setLineSpacing(dp(2), 1f);
+        card.addView(hint);
+        return card;
+    }
+
+    private LinearLayout pickerAutomaticRow() {
+        boolean active = pickerPinned == null;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(14), dp(16), dp(14));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(
+                (cOnSurface & 0x00FFFFFF) | 0x1F000000),
+                roundRect(cSurfaceContainer, 18, 0),
+                roundRect(cOnSurface, 18, 0)));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("Automatic selection");
+        title.setTextColor(cOnSurface);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        texts.addView(title);
+        TextView sub = new TextView(this);
+        sub.setText(active
+                ? "Active - release and page size decide"
+                : "Clear the pin and go back to matching this kernel");
+        sub.setTextColor(cOnSurfaceVariant);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        sub.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        subParams.topMargin = dp(3);
+        texts.addView(sub, subParams);
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(
+                dp(22), dp(22));
+        markParams.leftMargin = dp(12);
+        row.addView(pickerTrailingMark(active), markParams);
+
+        row.setOnClickListener(v -> {
+            if (!active) {
+                useAutomaticProfile();
+            }
+            closeProfilePicker();
+        });
+        return row;
+    }
+
+    /**
+     * One group on the index. The profile count and how many of them accept
+     * this kernel are what the group is worth opening for, so both are on the
+     * card instead of behind the tap.
+     */
+    private LinearLayout pickerGroupCard(String title, String hint,
+                                         List<KernelProfiles.Profile> profiles,
+                                         Runnable open) {
+        int matches = 0;
+        for (KernelProfiles.Profile p : profiles) {
+            if (p.matchesKernel) {
+                matches++;
+            }
+        }
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        GradientDrawable background = roundRect(cSurfaceContainer, 18, 0);
+        if (profiles.isEmpty()) {
+            card.setBackground(background);
+        } else {
+            card.setBackground(new RippleDrawable(ColorStateList.valueOf(
+                    (cOnSurface & 0x00FFFFFF) | 0x1F000000), background,
+                    roundRect(cOnSurface, 18, 0)));
+            card.setOnClickListener(v -> open.run());
+        }
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = new TextView(this);
+        name.setText(title);
+        name.setTextColor(cOnSurface);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(name, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(chip(String.valueOf(profiles.size()), cOnSurfaceVariant,
+                cSurfaceContainerHigh));
+        TextView chevron = new TextView(this);
+        chevron.setText("\u203A");
+        chevron.setTextColor(cOnSurfaceVariant);
+        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        chevron.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams chevronParams = new LinearLayout.LayoutParams(
+                dp(18), ViewGroup.LayoutParams.WRAP_CONTENT);
+        chevronParams.leftMargin = dp(8);
+        top.addView(chevron, chevronParams);
+        card.addView(top);
+        card.addView(spacer(4));
+
+        TextView detail = new TextView(this);
+        detail.setText(profiles.isEmpty()
+                ? "None published in this group."
+                : matches == 0
+                        ? "None accepts this kernel - pinning one may still run"
+                        : matches + (matches == 1
+                                ? " accepts this kernel"
+                                : " accept this kernel"));
+        detail.setTextColor(cOnSurfaceVariant);
+        detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        card.addView(detail);
+
+        TextView footnote = new TextView(this);
+        footnote.setText(hint);
+        footnote.setTextColor(cOnSurfaceVariant);
+        footnote.setAlpha(0.75f);
+        footnote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        footnote.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams footnoteParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        footnoteParams.topMargin = dp(6);
+        card.addView(footnote, footnoteParams);
+        return card;
+    }
+
+    private static String pickerGroupCounts(List<KernelProfiles.Profile> profiles) {
+        int matches = 0;
+        for (KernelProfiles.Profile p : profiles) {
+            if (p.matchesKernel) {
+                matches++;
+            }
+        }
+        return profiles.size() + " published · " + matches
+                + (matches == 1 ? " accepts this kernel" : " accept this kernel");
+    }
+
+    /**
+     * Filters the open group. The Samsung group alone holds most of the
+     * shipped profiles, and the one being looked for is named after a model,
+     * not after a directory listing order.
+     */
+    private EditText pickerSearch(List<KernelProfiles.Profile> all,
+                                  LinearLayout list) {
+        EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setHint("Filter by model, release or file");
+        field.setHintTextColor(cOnSurfaceVariant);
+        field.setTextColor(cOnSurface);
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        field.setBackground(roundRect(cSurfaceContainerHigh, 16, 0));
+        field.setPadding(dp(16), dp(12), dp(16), dp(12));
+        field.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                String query = s.toString();
+                fillProfileRows(list, filterProfiles(all, query),
+                        query.trim().isEmpty()
+                                ? "No profile published in this group."
+                                : "No profile matches \u201C" + query.trim()
+                                        + "\u201D");
+            }
+        });
+        return field;
+    }
+
+    private static List<KernelProfiles.Profile> filterProfiles(
+            List<KernelProfiles.Profile> profiles, String query) {
+        String needle = query.trim().toLowerCase(Locale.US);
+        if (needle.isEmpty()) {
+            return profiles;
+        }
+        List<KernelProfiles.Profile> out = new ArrayList<>();
+        for (KernelProfiles.Profile p : profiles) {
+            String identity = p.identity();
+            String haystack = (p.label + " " + p.name + " " + p.banner() + " "
+                    + p.pages() + " " + (identity == null ? "" : identity))
+                    .toLowerCase(Locale.US);
+            if (haystack.contains(needle)) {
+                out.add(p);
+            }
+        }
+        return out;
+    }
+
+    private void fillProfileRows(LinearLayout list,
+                                 List<KernelProfiles.Profile> profiles,
+                                 String empty) {
+        list.removeAllViews();
+        if (profiles.isEmpty()) {
+            list.addView(bodyText(empty));
+            return;
+        }
+        for (KernelProfiles.Profile profile : profiles) {
+            list.addView(profileRow(profile));
+            list.addView(spacer(8));
+        }
+    }
+
+    private LinearLayout profileRow(KernelProfiles.Profile profile) {
+        KernelProfiles.Catalog catalog = pickerCatalog;
+        boolean selected = profile.name.equals(pickerPinned);
+        int titleColor = selected ? cOnSecondaryContainer : cOnSurface;
+        int subColor = selected ? cOnSecondaryContainer : cOnSurfaceVariant;
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(13), dp(14), dp(13));
+        GradientDrawable background = roundRect(
+                selected ? cSecondaryContainer : cSurfaceContainer, 16, 0);
+        if (selected) {
+            background.setStroke(dp(1), cPrimary);
+        }
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(
+                (cOnSurface & 0x00FFFFFF) | 0x1F000000), background,
+                roundRect(cOnSurface, 16, 0)));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = new TextView(this);
+        name.setText(profile.label);
+        name.setTextColor(titleColor);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setLineSpacing(dp(2), 1f);
+        titleRow.addView(name, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (selected) {
+            titleRow.addView(chip("PINNED", cOnSecondaryContainer,
+                    cSurfaceContainerHighest));
+        } else if (profile.automatic) {
+            titleRow.addView(chip("AUTO", cOnSecondaryContainer,
+                    cSecondaryContainer));
+        }
+        if ("pushed".equals(profile.kind)) {
+            titleRow.addView(chip("IMPORTED", cOnSurfaceVariant,
+                    cSurfaceContainerHigh));
+        }
+        texts.addView(titleRow);
+
+        TextView metaView = new TextView(this);
+        metaView.setText(shortBanner(profile.banner()) + " · " + profile.pages());
+        metaView.setTextColor(subColor);
+        metaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        metaView.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        metaParams.topMargin = dp(4);
+        texts.addView(metaView, metaParams);
+
+        String identity = profile.identity();
+        if (identity != null) {
+            TextView identityView = new TextView(this);
+            identityView.setText(identity);
+            identityView.setTextColor(subColor);
+            identityView.setAlpha(0.8f);
+            identityView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            identityView.setLineSpacing(dp(2), 1f);
+            LinearLayout.LayoutParams identityParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            identityParams.topMargin = dp(2);
+            texts.addView(identityView, identityParams);
+        }
+        /*
+         * The binary checks release and page size itself, so a profile that
+         * fails here can be pinned but never run. Saying so in the row is
+         * cheaper than a failed attempt under a parked process.
+         */
+        if (!profile.matchesKernel) {
+            TextView warning = new TextView(this);
+            warning.setText("Not for this kernel ("
+                    + (catalog == null ? "?" : catalog.runningRelease)
+                    + " · " + (catalog == null ? "?"
+                            : String.valueOf(catalog.runningPageSize / 1024)
+                                    + "K")
+                    + ") - the binary refuses it");
+            warning.setTextColor(cError);
+            warning.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            warning.setLineSpacing(dp(2), 1f);
+            LinearLayout.LayoutParams warningParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            warningParams.topMargin = dp(4);
+            texts.addView(warning, warningParams);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(
+                dp(22), dp(22));
+        markParams.leftMargin = dp(12);
+        row.addView(pickerTrailingMark(selected), markParams);
+
+        row.setOnClickListener(v -> {
+            applyProfileOverride(profile);
+            closeProfilePicker();
+        });
+        return row;
+    }
+
+    private TextView pickerTrailingMark(boolean selected) {
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(selected ? cPrimary : Color.TRANSPARENT);
+        dot.setStroke(dp(1), selected ? cPrimary : cOutline);
+        TextView mark = new TextView(this);
+        mark.setText(selected ? "\u2713" : "");
+        mark.setTextColor(cOnPrimary);
+        mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        mark.setTypeface(Typeface.DEFAULT_BOLD);
+        mark.setGravity(Gravity.CENTER);
+        mark.setBackground(dot);
+        return mark;
+    }
+
+    /**
+     * Orders a group the way it is read: the pin, then what a run would pick
+     * automatically, then the profiles that at least fit this kernel, then
+     * the ones that cannot load at all.
+     */
+    private void sortProfileGroup(List<KernelProfiles.Profile> list,
+                                  String pinned) {
+        list.sort((a, b) -> {
+            int byRank = Integer.compare(rank(a, pinned), rank(b, pinned));
+            if (byRank != 0) {
+                return byRank;
+            }
+            int byLabel = a.label.compareToIgnoreCase(b.label);
+            return byLabel != 0 ? byLabel : a.name.compareTo(b.name);
+        });
+    }
+
+    private static int rank(KernelProfiles.Profile profile, String pinned) {
+        if (profile.name.equals(pinned)) {
+            return 0;
+        }
+        if (profile.automatic) {
+            return 1;
+        }
+        return profile.matchesKernel ? 2 : 3;
+    }
+
+    private TextView chip(String text, int textColor, int backgroundColor) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextColor(textColor);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setLetterSpacing(0.08f);
+        view.setPadding(dp(8), dp(3), dp(8), dp(3));
+        view.setBackground(roundRect(backgroundColor, 9, 0));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.leftMargin = dp(6);
+        view.setLayoutParams(params);
+        return view;
     }
 
     /**
@@ -2619,65 +3245,16 @@ public class MainActivity extends Activity {
                 + banner.substring(banner.length() - 22);
     }
 
-    /** Pins one profile, confirming first when it is not the auto choice. */
-    private void pinProfile(KernelProfiles.Profile profile,
-                            KernelProfiles.Catalog catalog) {
-        if (profile.automatic) {
-            applyProfileOverride(profile);
-            return;
-        }
-        StringBuilder message = new StringBuilder();
-        if (!profile.matchesKernel) {
-            /*
-             * No pin can make the binary accept a release or page-size
-             * mismatch: it checks both itself and exits. Refusing here keeps
-             * the run from being spent on a profile that cannot work.
-             */
-            message.append("This profile does not match this device's kernel.")
-                    .append("\n\n")
-                    .append("Profile: ").append(profile.label).append('\n')
-                    .append("Accepts: ").append(profile.banner())
-                    .append("  ·  ").append(profile.pages()).append('\n')
-                    .append("This device: ").append(catalog.runningRelease)
-                    .append("  ·  ").append(catalog.runningPageSize / 1024)
-                    .append("K pages\n\n")
-                    .append("The exploit checks both itself and refuses to run,"
-                            + " so this profile cannot be used here.");
-            new MaterialAlertDialogBuilder(this)
-                    .setTitle("Profile does not fit this kernel")
-                    .setMessage(message.toString())
-                    .setPositiveButton("OK", null)
-                    .show();
-            return;
-        }
-        message.append("This profile is not the automatic choice for this device.")
-                .append("\n\n")
-                .append("Profile: ").append(profile.label).append('\n')
-                .append("Release: ").append(profile.banner()).append('\n')
-                .append("Pages: ").append(profile.pages());
-        String identity = profile.identity();
-        if (identity != null) {
-            message.append('\n').append("Expects: ").append(identity);
-        }
-        message.append("\n\n")
-                .append("This device: ").append(catalog.deviceModel)
-                .append(" / Android ").append(catalog.androidRelease)
-                .append(" / SDK ").append(catalog.sdkInt).append('\n')
-                .append("Kernel: ").append(catalog.runningRelease)
-                .append('\n')
-                .append("Mismatched profile. Use it anyway?");
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("Pin a different profile?")
-                .setMessage(message.toString())
-                .setPositiveButton("Use anyway", (d, w) -> applyProfileOverride(profile))
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
+    /**
+     * Applies a chosen profile. It is used as-is: mode and kernel differences
+     * are written to the log, not turned into a confirmation dialog, because
+     * the pick is the override.
+     */
     private void applyProfileOverride(KernelProfiles.Profile profile) {
         AutoRoot.setProfileOverride(this, profile.name);
         applySamsungModeToService();
         addLog("profile pinned: " + profile.name + " (" + profile.label + ")");
+        logPinnedProfileWarnings(profile);
         renderProfileSelection();
         applyDetails();
         toast("Using " + profile.label);
@@ -2750,7 +3327,7 @@ public class MainActivity extends Activity {
                     KernelProfiles.Profile profile = catalog == null
                             ? null : catalog.find(result);
                     if (profile != null) {
-                        pinProfile(profile, catalog);
+                        applyProfileOverride(profile);
                     }
                 });
             });
@@ -3174,7 +3751,7 @@ public class MainActivity extends Activity {
                 String installed = service.install(getPackageCodePath());
                 addLog(installed);
 
-                boolean samsung = AutoRoot.isSamsungMode(this);
+                boolean samsung = effectiveSamsungMode();
                 if (samsung) {
                     String problem = AutoRoot.samsungManagerProblem(this);
                     if (problem != null) {

@@ -4,7 +4,9 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -379,35 +381,49 @@ final class ProfileRules {
     }
 
     /**
-     * Why a user-pinned conf cannot be used under {@code samsung} mode, or
-     * null when it can.
+     * Why a user-pinned conf cannot be used at all, or null when it can.
      *
-     * The pin deliberately does not enforce the identity pins: the user chose
-     * it precisely for a kernel that uname -r cannot identify. Two things are
-     * not negotiable. The mode has to agree, because that decides the endgame,
-     * and the binary either rejects a Samsung profile without --samsung or runs
-     * a generic one with the DEFEX chain missing. The release and page size
-     * have to match too, because load_conf() compares them itself and exits:
-     * no pin can talk it past that, so the app reports it instead of spending
-     * the run on a profile that cannot load.
+     * A pin overrides the mode and every device check, so the only thing that
+     * stops it is the conf not existing. Everything else is reported by
+     * {@link #pinnedMismatches} and logged by the service; the binary still
+     * enforces whatever it cannot work around itself.
      */
-    static String pinnedProblem(boolean confExists, Map<String, String> fields,
-                                boolean samsung, String release, long pageSize) {
-        if (!confExists) {
-            return "profile not found (was it removed by an update?)";
-        }
+    static String pinnedProblem(boolean confExists) {
+        return confExists
+                ? null : "profile not found (was it removed by an update?)";
+    }
+
+    /**
+     * The ways a pinned conf differs from the configured mode and the device.
+     *
+     * Nothing here refuses the pin: the user picked it deliberately, so the
+     * service writes these notes to the log and uses the profile anyway. A
+     * release or page-size difference will still be refused by load_conf(),
+     * and a mode difference changes which endgame the binary is handed.
+     */
+    static List<String> pinnedMismatches(Map<String, String> fields,
+                                         boolean samsung, String release,
+                                         long pageSize, String model,
+                                         String androidRelease, int sdkInt) {
+        List<String> out = new ArrayList<>();
         boolean confSamsung = isSamsungProfile(fields);
-        if (confSamsung && !samsung) {
-            return "Samsung profile pinned while Samsung mode is off";
-        }
-        if (!confSamsung && samsung) {
-            return "generic profile pinned while Samsung mode is on";
+        if (confSamsung != samsung) {
+            out.add(confSamsung
+                    ? "Samsung profile while Samsung mode is off"
+                    : "generic profile while Samsung mode is on");
         }
         if (!matchesKernel(fields, release, pageSize)) {
-            return "profile does not match this kernel (uname -r = " + release
-                    + ", page size = " + pageSize + ")";
+            out.add("profile does not match this kernel (uname -r = " + release
+                    + ", page size = " + pageSize + ")");
         }
-        return null;
+        String confModel = fields.get("device_model");
+        if (!isBlank(confModel)
+                && !identityMatches(fields, model, androidRelease, sdkInt)) {
+            out.add("device identity differs (conf=" + confModel + "/"
+                    + fields.get("android_release") + ", device=" + model + "/"
+                    + androidRelease + ")");
+        }
+        return out;
     }
 
     /** True for a header field line such as "Kernel: ..." or "AP    : ...". */
