@@ -566,6 +566,12 @@ function startOfUtcDay(sec) {
 }
 
 function int(v, d) {
+  /*
+   * An absent query parameter arrives as null, and Number(null) is 0 - finite,
+   * so a bare isFinite check would accept it and clamp every missing parameter
+   * down to its minimum instead of falling back to the intended default.
+   */
+  if (v === null || v === undefined || v === "") return d;
   const n = Number(v);
   return Number.isFinite(n) ? Math.trunc(n) : d;
 }

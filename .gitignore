@@ -14,6 +14,9 @@ app/src/main/assets/timer
 __pycache__/
 *.pyc
 
+# wrangler's local build cache and state, one dir per server deploy
+.wrangler/
+
 # ide
 .idea/
 *.iml
