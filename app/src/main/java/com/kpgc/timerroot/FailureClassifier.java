@@ -1,6 +1,7 @@
 package com.kpgc.timerroot;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -47,6 +48,12 @@ final class FailureClassifier {
      * unlike a single lost race. Keep in step with the C loop.
      */
     private static final int FULL_PLANT_ATTEMPTS = 6;
+    /**
+     * How many "[force] ..." gate lines a forced run keeps as its detail. The
+     * binary emits at most one per gate it skipped and there are only a few,
+     * so this is a guard against a corrupted log, not a real limit.
+     */
+    private static final int FORCE_LINES = 6;
 
     static final class Verdict {
         /** The run reached its goal. No failure signatures at all. */
@@ -253,6 +260,35 @@ final class FailureClassifier {
                     attempts, "run reached its goal", tail(body, null));
         }
 
+        /*
+         * Under --force the binary prefixes every gate it deliberately skipped
+         * with "[force] ". Those lines contain the plain refusal wording too,
+         * so without this the tested run would be reported as a hard profile
+         * mismatch - a real failure the operator already knows about, and one
+         * the population would promote. A forced run is a test, so it gets its
+         * own signature and the skipped gates are kept as the detail.
+         *
+         * real = true because the gate that was skipped is itself the fact
+         * being reported: the profile did not match, by definition, or nothing
+         * would have been skipped. The downstream question is not this device's
+         * anyway - one report is enough for it to be worth comparing against
+         * other devices on the same profile.
+         */
+        List<String> forced = forceLines(body);
+        if (!forced.isEmpty()) {
+            StringBuilder why = new StringBuilder();
+            for (String line : forced) {
+                if (why.length() > 0) {
+                    why.append('\n');
+                }
+                why.append(line);
+            }
+            return new Verdict(false,
+                    new ArrayList<String>(Arrays.asList("profile_forced")),
+                    "profile_forced", DETERMINISTIC, true, attempts,
+                    "profile gates skipped by force mode", why.toString());
+        }
+
         List<String> matched = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         Set<String> promoted = new LinkedHashSet<>();
@@ -405,6 +441,26 @@ final class FailureClassifier {
             k = j;
         }
         return best;
+    }
+
+    /**
+     * The "[force] ..." lines from a run, or an empty list when the run was not
+     * forced. Bounded like the tail so a forced run cannot inflate a report:
+     * the binary emits one line per skipped gate and there are only a handful.
+     */
+    private static List<String> forceLines(String body) {
+        List<String> out = new ArrayList<>();
+        for (String line : body.split("\n")) {
+            String t = line.trim();
+            if (!t.startsWith("[force] ")) {
+                continue;
+            }
+            if (out.size() >= FORCE_LINES) {
+                break;
+            }
+            out.add(t);
+        }
+        return out;
     }
 
     /**

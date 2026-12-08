@@ -104,4 +104,12 @@ interface IUserService {
     String pushProfile(String name, String text) = 28;
     /** Removes a profile previously staged by {@link #pushProfile}. */
     String removeProfile(String name) = 29;
+    /**
+     * Asks subsequent runs to pass --force, so a profile that does not match
+     * this kernel is logged and then used instead of refused. Off is the
+     * default and restores the pre-existing behaviour. The flag is only
+     * handed to a binary that carries the force marker, so an older timer
+     * cannot read it as a mode name.
+     */
+    void setForceProfile(boolean enabled) = 30;
 }

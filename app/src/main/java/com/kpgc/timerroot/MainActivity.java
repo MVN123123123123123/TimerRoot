@@ -165,6 +165,7 @@ public class MainActivity extends Activity {
     private MaterialSwitch updateToggle;
     private MaterialSwitch telemetryToggle;
     private MaterialSwitch permissiveToggle;
+    private MaterialSwitch forceProfileToggle;
     private TextView updateStatus;
     private TextView profileSelection;
     private volatile KernelProfiles.Catalog profileCatalog;
@@ -606,6 +607,28 @@ public class MainActivity extends Activity {
                 + "does not ship yet, so a new build can be tried without a "
                 + "new APK. It is checked against the same required fields "
                 + "the exploit enforces before it is accepted."));
+
+        body.addView(spacer(12));
+        LinearLayout forceCard = card();
+        forceProfileToggle = addToggleRow(forceCard, "Force profile",
+                "Run even when the profile does not match this kernel",
+                (b, on) -> applyForceProfile(on));
+        body.addView(forceCard);
+        body.addView(spacer(12));
+        body.addView(hintCard("With this on, the exploit logs a profile"
+                + " mismatch and then runs anyway, instead of refusing the"
+                + " profile. It is what you want when trying a build on a"
+                + " device nobody has ported yet, or when testing the"
+                + " failure reporting with a deliberately wrong profile.\n\n"
+                + "What it cannot skip: a profile missing a required field,"
+                + " a slab size that is not page_size << slab_order, or a"
+                + " timer site that does not fit the 21-bit filter. Those"
+                + " profiles cannot describe a plant at all, so they are"
+                + " still refused - forcing past them would write outside the"
+                + " object it just freed rather than fail cleanly.\n\n"
+                + "A profile whose offsets belong to another kernel will"
+                + " usually miss the slab and stop. The log says which gates"
+                + " were skipped."));
 
         addSection(body, "Auto-root");
         LinearLayout autoCard = card();
@@ -2619,6 +2642,14 @@ public class MainActivity extends Activity {
                     addLog("diagnosis: " + verdict.why
                             + (verdict.real ? " (reported)" : " (not reported yet)"));
                 }
+                /*
+                 * offer() only queues. The auto-root path drains after it, but a
+                 * manual run that failed leaves nothing else to trigger an
+                 * upload - and a failure is exactly the run worth sending. The
+                 * drain is rate-limited and runs on its own thread, so calling
+                 * it on the success path too costs nothing.
+                 */
+                FailureReporter.drain(this);
                 ui.post(this::applyDetails);
                 if (rootOpen && samsung) {
                     /*
@@ -2866,6 +2897,9 @@ public class MainActivity extends Activity {
         if (permissiveToggle != null) {
             setToggleState(permissiveToggle, AutoRoot.keepPermissiveEnabled(this));
         }
+        if (forceProfileToggle != null) {
+            setToggleState(forceProfileToggle, AutoRoot.forceProfileEnabled(this));
+        }
         if (telemetryToggle != null) {
             setToggleState(telemetryToggle, FailureReporter.isEnabled(this));
         }
@@ -2881,6 +2915,12 @@ public class MainActivity extends Activity {
             // The selection itself lives in the app's preferences; the shell
             // service cannot read them, so the pin travels beside the mode.
             service.setProfileOverride(AutoRoot.profileOverride(this));
+            /*
+             * Travels with the mode for the same reason: every path that is
+             * about to run pushes this first, so a forced run cannot start from
+             * one entry point and quietly not from another.
+             */
+            service.setForceProfile(AutoRoot.forceProfileEnabled(this));
         } catch (Throwable t) {
             addLog("could not set Samsung mode: " + t);
         }
@@ -3951,6 +3991,23 @@ public class MainActivity extends Activity {
         addLog("keep SELinux permissive " + (enabled ? "enabled" : "disabled"));
         if (!enabled) {
             toast("SELinux will stay at whatever state KernelSU sets");
+        }
+    }
+
+    private void applyForceProfile(boolean enabled) {
+        AutoRoot.setForceProfileEnabled(this, enabled);
+        if (service != null) {
+            try {
+                service.setForceProfile(enabled);
+            } catch (Throwable t) {
+                addLog("could not set force profile: " + t);
+            }
+        }
+        updateAutoRootUi();
+        addLog("force profile " + (enabled ? "enabled" : "disabled"));
+        if (enabled) {
+            toast("Mismatched profiles now run instead of being refused;"
+                    + " the exploit log records what it skipped");
         }
     }
 

@@ -109,6 +109,12 @@ public class UserService extends IUserService.Stub {
     /** Literal the Samsung-capable binary embeds in read-only data. */
     private static final String SAMSUNG_MARKER = "TIMER_SAMSUNG=1";
     /**
+     * Literal a binary that understands --force embeds in read-only data. A
+     * binary without it would read the flag as an unknown mode, so the flag is
+     * only passed after this scan succeeds.
+     */
+    private static final String FORCE_MARKER = "TIMER_FORCE=1";
+    /**
      * App &lt;-&gt; timer interface version. Must match APP_PROTOCOL in
      * p7a/timer_p7a.c. The binary refuses to run when this is missing, which
      * is how an old APK that downloads the new timer finds out it has to
@@ -144,6 +150,14 @@ public class UserService extends IUserService.Stub {
     private volatile int binaryProtocol = -1;
     /** Cached Samsung-marker probe result. */
     private volatile int binarySamsung = -1;
+    /** Cached force-marker probe result: -1 unknown, 0 absent, 1 present. */
+    private volatile int binaryForce = -1;
+    /**
+     * Set by the app through {@link #setForceProfile(boolean)}: pass --force
+     * so a profile mismatch is logged instead of refused. Only reaches the
+     * binary when it carries {@link #FORCE_MARKER}.
+     */
+    private volatile boolean forceProfile;
     /**
      * Set when a probe could not read /data/local/tmp/timer at all. Such a
      * probe says nothing about the binary, so the installer must keep it
@@ -178,6 +192,18 @@ public class UserService extends IUserService.Stub {
     public void setSamsungMode(boolean enabled) {
         samsungOverride = enabled ? 1 : 0;
         Log.i(TAG, "samsung mode=" + enabled);
+    }
+
+    /**
+     * Asks a run to pass --force. The flag is only handed to a binary whose
+     * marker scan found {@link #FORCE_MARKER}; an older binary would parse it
+     * as a mode name and run a legacy plant, so this stays a request rather
+     * than a promise.
+     */
+    @Override
+    public void setForceProfile(boolean enabled) {
+        forceProfile = enabled;
+        Log.i(TAG, "force profile=" + enabled);
     }
 
     /**
@@ -475,6 +501,7 @@ public class UserService extends IUserService.Stub {
                 // A replaced binary must be re-identified before the next run.
                 binaryProtocol = -1;
                 binarySamsung = -1;
+                binaryForce = -1;
                 binaryProbeError = false;
 
                 // Per-kernel profiles. Wipe the directory first: a stale
@@ -648,6 +675,7 @@ public class UserService extends IUserService.Stub {
             // A freshly installed binary must be re-probed before use.
             binaryProtocol = -1;
             binarySamsung = -1;
+            binaryForce = -1;
             binaryProbeError = false;
             return "installed " + new File(BIN).length() + " bytes (uid="
                     + android.system.Os.getuid() + ")";
@@ -759,6 +787,7 @@ public class UserService extends IUserService.Stub {
             }
             binaryProtocol = -1;
             binarySamsung = -1;
+            binaryForce = -1;
             binaryProbeError = false;
             String sha = backupSha(backup);
             return "restored " + new File(BIN).length() + " bytes sha256 "
@@ -1020,6 +1049,37 @@ public class UserService extends IUserService.Stub {
             Log.w(TAG, "Samsung marker probe failed: " + t);
         }
         return binarySamsung == 1;
+    }
+
+    /**
+     * True when the installed timer understands --force. Same byte-scan as the
+     * Samsung marker: no marker means the flag would be read as a mode name, so
+     * it is left off and the run behaves exactly as before this setting existed.
+     */
+    private boolean binaryHasForceMarker() {
+        if (binaryForce >= 0) {
+            return binaryForce == 1;
+        }
+        binaryForce = 0;
+        byte[] want = FORCE_MARKER.getBytes(StandardCharsets.US_ASCII);
+        try (InputStream in = new FileInputStream(BIN)) {
+            byte[] buf = new byte[1 << 16];
+            int keep = want.length - 1;
+            int carry = 0;
+            int n;
+            while ((n = in.read(buf, carry, buf.length - carry)) > 0) {
+                int len = carry + n;
+                if (indexOf(buf, len, want) >= 0) {
+                    binaryForce = 1;
+                    break;
+                }
+                carry = Math.min(keep, len);
+                System.arraycopy(buf, len - carry, buf, 0, carry);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "force marker probe failed: " + t);
+        }
+        return binaryForce == 1;
     }
 
     /** Plain substring search over the first {@code len} bytes of a buffer. */
@@ -1424,6 +1484,22 @@ public class UserService extends IUserService.Stub {
                             + kernelRelease()
                             + " (install the app or press Prepare again)";
             return new ConfCheck(null, message, samsung);
+        }
+        /*
+         * --force goes on here, at the one place every run path takes its
+         * arguments from, so a forced run cannot happen on one entry point and
+         * not another. It is appended last so it never lands between a flag and
+         * its value.
+         */
+        if (forceProfile) {
+            if (binaryHasForceMarker()) {
+                Log.i(TAG, "force profile: profile gates will be logged,"
+                        + " not enforced");
+                conf = conf + " --force";
+            } else {
+                Log.w(TAG, "force profile requested but the installed timer"
+                        + " has no --force support; running normally");
+            }
         }
         return new ConfCheck(conf, null, samsung);
     }

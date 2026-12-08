@@ -877,6 +877,7 @@ Grep the log; each line maps to one cause.
 | `KSU_STALE` | module uapi ≠ manager uapi | reboot, matching manager |
 | `KSU_MISSING` | no manager / `ksu_kmi` wrong | fix `ksu_kmi` |
 | `conf release prefix mismatch` | banner ≠ profile | correct port or new conf — never bypass |
+| `[force] conf release mismatch: … - running anyway` | `--force` was on, so the profile's release does not match this kernel and the run continued deliberately. Not a defect in the profile file; the gate did its job and was skipped | turn `--force` off (Settings → Kernel profile) to see the refusal again; a plain `conf release mismatch` with no `[force]` prefix is the real thing |
 | `plant n left child uid=…; retrying` | reaped but the stale erase missed the payload (free landed late) | expected; fresh-pool retry handles it — check spray/timing if all 6 fail |
 | `[!] slab geometry mismatch: conf order=… slabinfo order=…` | SLUB chose a different order than the conf | calibration used the slabinfo geometry; record the finding and, if it is stable, write the real `slab_order`/`slab_size` into the conf |
 | `victim offset … is not a multiple of timer_alloc` | `slab_size` is not the kernel's real slab size, so the object sits in the other half of the block | trust `[+] slab geometry confirmed by slabinfo`; if the conf and slabinfo disagree, fix the conf |
@@ -980,6 +981,19 @@ of record.
     gets a signature too, with the certainty its cause implies: a wrong
     constant is `DETERMINISTIC`, a failed write is `STRONG`, and a lost race
     is `RACY`.
+15. **`--force` logs the profile gates and keeps going; it never makes a bad
+    profile work.** Use it to try a build on an unported kernel or to exercise
+    the reporting path with a deliberately wrong profile. It relaxes the
+    identity checks — `release`, `release_prefix`, `page_size`, a Samsung
+    profile's `defex_creds_hash` and manager package — and logs each one as
+    `[force] ... so the run is readable as "ran anyway, this far off"`. It does
+    not relax what cannot produce a coherent plant: a missing required field, a
+    `slab_size` that is not `page_size << slab_order`, a non-power-of-two size,
+    or a self-inconsistent `timer_site`. Expect a forced run with another
+    kernel's offsets to reach `no call_site has low21` and then
+    `base calibration failed`; that is the profile being wrong, not a bug in
+    the flag. The app exposes it in Settings → Kernel profile and reports such a
+    run as `profile_forced`, so a test is never counted as a real mismatch.
 
 ---
 

@@ -1047,6 +1047,18 @@ use the throwaway shim described in Step 5.
     failure mode adds a signature too, with the certainty the table implies: a
     wrong constant is `DETERMINISTIC`, a failed write `STRONG`, a lost race
     `RACY`.
+15. **Use `--force` to see a run past the profile gates, never to make one
+    pass.** With it on, a release or page-size mismatch, a Samsung profile's
+    missing `defex_creds_hash` or wrong manager are logged as `[force] ...` and
+    the run continues. What it cannot skip, because those profiles describe no
+    coherent plant at all: a missing required field, a `slab_size` that is not
+    `page_size << slab_order`, a non-power-of-two size, and a `timer_site`
+    inconsistent with itself. A forced run that then fails on
+    `no call_site has low21` is the normal outcome — the offsets belong to
+    another kernel, `base calibration failed` follows, and the log names which
+    gates were skipped. Enable it in Settings under Kernel profile; it is
+    reported as the `profile_forced` signature so a forced test never
+    masquerades as a genuine mismatch.
 
 If something goes wrong, [SKILL.md §11](../SKILL.md#11-diagnostics) maps the
 log lines (`victim not captured`, `bad base`, `fake cred spills`, …) to their

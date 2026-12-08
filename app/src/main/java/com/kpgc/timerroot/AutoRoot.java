@@ -90,6 +90,13 @@ final class AutoRoot {
      * state the kernel and KernelSU settle on alone.
      */
     static final String KEY_KEEP_PERMISSIVE = "keep_permissive";
+    /**
+     * Run the exploit with --force: log a profile that does not match this
+     * kernel instead of refusing it. Off by default - it exists so a build can
+     * be tried on an unported device and so the failure-reporting path can be
+     * exercised with a deliberately wrong profile.
+     */
+    static final String KEY_FORCE_PROFILE = "force_profile";
     /** Boot id for which the automatic soft restart was already triggered. */
     static final String KEY_SOFT_RESTART_BOOT = "soft_restart_boot";
     /** Boot id for which the post-restart resume already ran. */
@@ -554,6 +561,20 @@ final class AutoRoot {
 
     static void setKeepPermissiveEnabled(Context context, boolean enabled) {
         prefs(context).edit().putBoolean(KEY_KEEP_PERMISSIVE, enabled).commit();
+    }
+
+    /**
+     * True when a run should pass --force and let the binary log a profile
+     * mismatch instead of refusing it. Off by default: a mismatch means the
+     * offsets belong to another kernel, so this is for trying a build on an
+     * unported device, not for normal use.
+     */
+    static boolean forceProfileEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_FORCE_PROFILE, false);
+    }
+
+    static void setForceProfileEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_FORCE_PROFILE, enabled).commit();
     }
 
     /**
