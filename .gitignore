@@ -10,6 +10,10 @@ local.properties
 # the exploit binary is fetched, not committed
 app/src/main/assets/timer
 
+# python bytecode (tools/telemetry)
+__pycache__/
+*.pyc
+
 # ide
 .idea/
 *.iml

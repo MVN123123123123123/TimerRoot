@@ -1,0 +1,40 @@
+name = "timerroot-telemetry"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# A Worker in front of D1, on the free plan. See migrations/0001_init.sql for
+# the deploy sequence; the only value that must be filled in is database_id
+# below, which `wrangler d1 create` prints.
+[[d1_databases]]
+binding = "DB"
+database_name = "attempt-logger"
+database_id = "2127e6b6-8f0e-4b64-a1a7-589b536263f0"
+
+[triggers]
+# Daily cleanup. Every minute of a cron run is CPU you do not get back, so the
+# hour is arbitrary but fixed; prune() does bounded batches.
+crons = ["17 3 * * *"]
+
+[vars]
+# Detail rows kept this long. The aggregate in sig_stats is permanent and far
+# smaller, so this is the only knob that decides storage.
+RETENTION_DAYS = "30"
+# Rows written per UTC day, for the whole database: the unit the free plan
+# actually charges in (100,000/day). An accepted report costs REPORT_WRITES (3:
+# seen, sig_stats, and the budget row itself); the 3am prune spends 1 per
+# deleted row. Set below the plan's ceiling so cleanup and accounting always
+# have headroom.
+MAX_WRITES_PER_DAY = "90000"
+# Distinct signatures one device may report per UTC day. This cannot bound
+# repeats - a repeat updates the same row - so MIN_REPEAT_SECONDS in the worker
+# does that instead. This is the server-side backstop against a modified client
+# walking the signature list, not a traffic throttle.
+MAX_PER_DEVICE_PER_DAY = "6"
+
+# Secrets, set with `wrangler secret put`:
+#   ADMIN_TOKEN   required for /v1/top and /v1/prune
+#
+# Do not set INGEST_TOKEN unless the app is changed to send it: the client posts
+# to /v1/report unauthenticated, so setting it here would make every report 401
+# and the service would silently collect nothing. It exists for a deployment
+# that puts the report route behind its own gate.

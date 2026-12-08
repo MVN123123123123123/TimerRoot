@@ -18,6 +18,9 @@ import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import rikka.shizuku.Shizuku;
 
 /**
@@ -62,6 +65,28 @@ public class AutoRootService extends Service {
     private IUserService userService;
     /** True once this service instance has called startForeground(). */
     private boolean foregroundStarted;
+    /**
+     * The conf-relative profile name the last attempt ran with, or "". Set
+     * where the run resolves its conf, read when the outcome is classified,
+     * because the outcome string itself does not name the profile.
+     */
+    private String lastConfLabel = "";
+    /**
+     * sha256 of the exploit that was installed for this attempt, or "". Set
+     * right after install() and read when the outcome is classified; the app
+     * process cannot read /data/local/tmp/timer, so this has to be captured
+     * while the service is still reachable rather than looked up at report
+     * time.
+     */
+    private String lastBinarySha = "";
+    /**
+     * The raw console text of the last stage that could fail, or "" if none
+     * ran. The outcome string returned from attempt() is rewritten for humans
+     * - shellStageFailure() replaces the exploit's own words with a sentence -
+     * so classifying the result alone would match nothing. Reports are built
+     * from this instead.
+     */
+    private String lastRawOutput = "";
     /** True once the exploit has actually been started this boot. */
     private boolean exploitStarted;
     /**
@@ -363,6 +388,40 @@ public class AutoRootService extends Service {
         AutoRoot.clearRunPhase(this);
         AutoRoot.record(this, result);
         int kind = AutoRoot.classify(result);
+        /*
+         * Classify the attempt before the process decides whether to stop.
+         * A boot failure is the most valuable report there is: it happens
+         * with no user watching, on a device that will not retry until the
+         * next boot, so a lost race is invisible unless the run is filtered
+         * here first. Reporting never blocks the boot path.
+         */
+        try {
+            /*
+             * Classify the exploit's own text, not only the sentence attempt()
+             * returned: shellStageFailure() and the KernelSU stage rewrite the
+             * failing lines into user-facing wording, and those rewritten
+             * strings match no signature. The result string is appended so a
+             * success marker is still visible, and stands alone for failures
+             * that never got as far as printing anything.
+             */
+            String evidence = lastRawOutput.isEmpty()
+                    ? result : lastRawOutput + "\n" + result;
+            /*
+             * AutoRoot.classify() is the authority on success: it requires the
+             * "root shell ready" prefix that attempt() only produces after its
+             * own uid=0 / KernelSU test passed.
+             */
+            FailureClassifier.Verdict verdict = FailureReporter.offer(
+                    this, evidence, kind != AutoRoot.RESULT_FAILED,
+                    recoverPhase != null ? recoverPhase : "shell",
+                    lastConfLabel, lastBinarySha);
+            if (!verdict.ok) {
+                log("diagnosis: " + verdict.why);
+            }
+            FailureReporter.drain(this);
+        } catch (Throwable t) {
+            log("telemetry skipped: " + t);
+        }
         log((kind == AutoRoot.RESULT_KSU ? "success: "
                 : kind == AutoRoot.RESULT_SHELL ? "partial (no KernelSU): "
                 : "failed: ") + result);
@@ -390,6 +449,15 @@ public class AutoRootService extends Service {
 
     private String attempt() throws Exception {
         String started = null;
+        /*
+         * Cleared per attempt so a report can only ever contain text from this
+         * attempt. Without this, a retry that fails early would carry the
+         * previous attempt's diagnostic lines into its report and be classified
+         * under a signature it never printed.
+         */
+        lastRawOutput = "";
+        lastConfLabel = "";
+        lastBinarySha = "";
         if (recoverPhase != null) {
             /*
              * The dead process already spent this boot's trigger, whether or
@@ -559,6 +627,14 @@ public class AutoRootService extends Service {
             return "could not install the bundled exploit: " + installed;
         }
         /*
+         * Record which profile the run will use while the service is known to
+         * be healthy. A failure later names the profile in the diagnostic log
+         * but not in the outcome string, so the report would lose the one
+         * field that says which conf to fix.
+         */
+        lastConfLabel = resolveConfLabel(service);
+        lastBinarySha = resolveBinarySha(service);
+        /*
          * Probe the whole device and write it to the latest timer debug log
          * before anything destructive runs, so a failed or parked plant still
          * leaves the kernel boot parameters, CPU/memory layout, SELinux state
@@ -576,6 +652,7 @@ public class AutoRootService extends Service {
         }
         String target = service.run("target");
         if (!target.contains("target=lynx")) {
+            lastRawOutput = target;
             return "installed exploit rejected for this kernel: " + target.trim();
         }
 
@@ -621,6 +698,12 @@ public class AutoRootService extends Service {
         }
         if (!output.startsWith("root shell ready")) {
             log("full shell-stage output: " + UserService.SHELL_LOG);
+            /*
+             * Keep the raw text: the return value below is rewritten into a
+             * sentence for the status screen, and the exploit's own literals
+             * are the only thing the classifier can match on.
+             */
+            lastRawOutput = output;
             return "exploit did not reach uid=0: " + shellStageFailure(output);
         }
         if (samsung) {
@@ -870,7 +953,16 @@ public class AutoRootService extends Service {
                     log(tail(readLogQuietly(active)));
                     return "KernelSU active (" + selinux + ")";
                 }
-                log(tail(readLogQuietly(active)));
+                String stageLog = readLogQuietly(active);
+                log(tail(stageLog));
+                /*
+                 * Keep the stage's raw log for the report. stage.failure is a
+                 * sentence written for the status screen; the log is what
+                 * names the failing stage the classifier keys on.
+                 */
+                if (!stageLog.isEmpty()) {
+                    lastRawOutput = stageLog;
+                }
                 failure = stage.failure;
                 if (!stage.replant) {
                     break;
@@ -1392,6 +1484,51 @@ public class AutoRootService extends Service {
             return trimmed;
         }
         return "..." + trimmed.substring(trimmed.length() - 400);
+    }
+
+    /**
+     * The conf-relative name of the profile the service will run with, or "".
+     * Mirrors MainActivity.resolveConfLabel(); kept separate so the boot path
+     * does not need an Activity to name the profile in a report.
+     */
+    private static String resolveConfLabel(IUserService service) {
+        try {
+            String json = service.listProfiles();
+            JSONObject root = new JSONObject(json);
+            String pin = root.optString("override", "");
+            if (!pin.isEmpty()) {
+                return pin;
+            }
+            JSONArray profiles = root.optJSONArray("profiles");
+            if (profiles == null) {
+                return "";
+            }
+            for (int i = 0; i < profiles.length(); i++) {
+                JSONObject p = profiles.optJSONObject(i);
+                if (p != null && p.optBoolean("automatic", false)) {
+                    return p.optString("name", "");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /**
+     * sha256 of the installed exploit, or "". The boot path has the service
+     * bound, so this is a local call - but it is still wrapped, because a
+     * dead binder here must not turn a boot failure into a crash.
+     */
+    private static String resolveBinarySha(IUserService service) {
+        try {
+            if (service == null) {
+                return "";
+            }
+            JSONObject root = new JSONObject(service.binaryInfo());
+            return root.optString("sha256", "");
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     /**

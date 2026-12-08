@@ -163,6 +163,7 @@ public class MainActivity extends Activity {
     private MaterialSwitch bootToggle;
     private MaterialSwitch softToggle;
     private MaterialSwitch updateToggle;
+    private MaterialSwitch telemetryToggle;
     private MaterialSwitch permissiveToggle;
     private TextView updateStatus;
     private TextView profileSelection;
@@ -312,6 +313,7 @@ public class MainActivity extends Activity {
         showTab(0);
         refreshDetails();
         addLog("TimerRoot ready");
+        maybeShowTelemetryNotice();
         updateAutoRootUi();
         updateUpdateUi();
         maybeAutoCheckUpdates();
@@ -680,6 +682,42 @@ public class MainActivity extends Activity {
         body.addView(spacer(12));
         body.addView(hintCard("A soft restart keeps the kernel and root alive while "
                 + "reloading modules and Zygisk. It closes every app and takes about a minute."));
+
+        addSection(body, "Failure reporting");
+        LinearLayout telemetryCard = card();
+        if (!FailureReporter.configured()) {
+            /*
+             * A build whose constant is empty has no backend to talk to. The
+             * row says so and the switch is disabled: an "on" switch that sends
+             * nothing reads as a broken feature, not an absent one. The
+             * listener is a no-op on purpose - routing it through
+             * applyTelemetry(false) would write opt_out = true, and a user who
+             * tapped a disabled-looking switch would stay opted out of the
+             * build that does ship a Worker.
+             */
+            telemetryToggle = addToggleRow(telemetryCard, "Send failure reports",
+                    "Not available in this build - no reporting service is"
+                            + " configured",
+                    (b, on) -> toast("This build has no reporting service;"
+                            + " nothing was changed"));
+            telemetryToggle.setEnabled(false);
+        } else {
+            telemetryToggle = addToggleRow(telemetryCard, "Send failure reports",
+                    "One report per distinct failure, filtered on this device",
+                    (b, on) -> applyTelemetry(on));
+        }
+        body.addView(telemetryCard);
+        body.addView(spacer(12));
+        body.addView(hintCard("A failed run is classified on the phone before"
+                + " anything is sent. A structural mismatch (wrong profile, wrong"
+                + " timer site, a slab size the kernel does not have) is reported"
+                + " once; a race the exploit already retries is held back and only"
+                + " reported if it keeps happening. The same failure is never"
+                + " reported twice from one version of the app.\n\n"
+                + "Sent: failure type, kernel release, page size, profile name,"
+                + " exploit binary hash and the exploit's diagnostic lines. Not"
+                + " sent: account, serial, IMEI, Android ID. Full details in the"
+                + " first-run notice."));
 
         addSection(body, "Updates");
         LinearLayout updateCard = card();
@@ -2392,8 +2430,102 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /**
+     * One notice, on the first launch that can show it, then never again.
+     *
+     * It is a notice and not a consent dialog on purpose: the app cannot work
+     * without knowing which kernels break, and asking at the worst moment -
+     * right before a root attempt - would push people into declining. The
+     * wording says what leaves, says what does not, and points at the switch.
+     * Reporting is on unless it is turned off, and the switch is in Settings.
+     */
+    private void maybeShowTelemetryNotice() {
+        /*
+         * Upload anything the boot path queued. Cheap when the queue is empty,
+         * and rate-limited inside drain(), so calling it on every launch is
+         * safe. Done before the notice so a report queued at first boot still
+         * goes out even if the user then turns reporting off.
+         */
+        FailureReporter.drain(this);
+        if (FailureReporter.noticeShown(this) || !FailureReporter.isEnabled(this)) {
+            return;
+        }
+        FailureReporter.markNoticeShown(this);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(FailureReporter.NOTICE_TITLE)
+                .setMessage("When the exploit fails, TimerRoot sends one report so "
+                        + "broken kernel profiles get fixed without waiting for"
+                        + " someone to post a log.\n\n"
+                        + "Sent: the failure type, your kernel release, page size,"
+                        + " the profile used, a hash identifying the exploit binary,"
+                        + " and the diagnostic lines the exploit printed.\n\n"
+                        + "Not sent: any account, your phone's serial, IMEI or"
+                        + " Android ID. The device field is a random value made on"
+                        + " this phone.\n\n"
+                        + "Unlucky runs are filtered on the device, so repeated"
+                        + " retries do not each cost a report. You can turn this"
+                        + " off in Settings at any time.")
+                .setPositiveButton("Got it", null)
+                .setNeutralButton("Settings", (d, w) -> showTab(2))
+                .show();
+    }
+
     private void toast(String text) {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * The conf-relative name of the profile a run will use, or "" when
+     * selection failed. Sent with a report so the row names the file to fix.
+     * Never throws: a missing service just means an empty label.
+     */
+    private String resolveConfLabel() {
+        try {
+            if (service == null) {
+                return "";
+            }
+            String json = service.listProfiles();
+            JSONObject root = new JSONObject(json);
+            String pin = root.optString("override", "");
+            if (!pin.isEmpty()) {
+                return pin;
+            }
+            JSONArray profiles = root.optJSONArray("profiles");
+            if (profiles == null) {
+                return "";
+            }
+            /*
+             * The service marks the profile a run would pick; reading that
+             * marker keeps the report aligned with the file the exploit was
+             * actually handed, rather than re-deriving the match here.
+             */
+            for (int i = 0; i < profiles.length(); i++) {
+                JSONObject p = profiles.optJSONObject(i);
+                if (p != null && p.optBoolean("automatic", false)) {
+                    return p.optString("name", "");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /**
+     * sha256 of the installed exploit, read through the user service because
+     * /data/local/tmp/timer is not readable from the app process and cannot be.
+     * Empty when the service is not bound or the binary is missing; the report
+     * then says nothing rather than guessing.
+     */
+    private String resolveBinarySha() {
+        try {
+            if (service == null) {
+                return "";
+            }
+            JSONObject root = new JSONObject(service.binaryInfo());
+            return root.optString("sha256", "");
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     private void confirmRoot() {
@@ -2474,6 +2606,19 @@ public class MainActivity extends Activity {
                 rootOpen = out.startsWith("root shell ready")
                         || out.contains("root shell already open");
                 addLog(out);
+                /*
+                 * Classify before the UI reacts. This is what decides whether
+                 * the run is worth a telemetry row: a lost race is retried by
+                 * the exploit itself and reported only if it keeps happening,
+                 * while a structural gate is evidence on its own.
+                 */
+                FailureClassifier.Verdict verdict = FailureReporter.offer(
+                        this, out, rootOpen, "shell", resolveConfLabel(),
+                        resolveBinarySha());
+                if (!verdict.ok) {
+                    addLog("diagnosis: " + verdict.why
+                            + (verdict.real ? " (reported)" : " (not reported yet)"));
+                }
                 ui.post(this::applyDetails);
                 if (rootOpen && samsung) {
                     /*
@@ -2720,6 +2865,9 @@ public class MainActivity extends Activity {
         }
         if (permissiveToggle != null) {
             setToggleState(permissiveToggle, AutoRoot.keepPermissiveEnabled(this));
+        }
+        if (telemetryToggle != null) {
+            setToggleState(telemetryToggle, FailureReporter.isEnabled(this));
         }
     }
 
@@ -3745,6 +3893,18 @@ public class MainActivity extends Activity {
     /** Convenience for the paths that only want the staging to happen. */
     private void restoreImportedProfile() {
         restoreImportedProfile(null);
+    }
+
+    private void applyTelemetry(boolean enabled) {
+        FailureReporter.setEnabled(this, enabled);
+        addLog("failure reporting " + (enabled ? "enabled" : "disabled"));
+        if (enabled) {
+            toast("Failure reports will be sent when a run fails");
+        } else {
+            FailureReporter.clearQueue(this);
+            toast("Reporting off - nothing further will be sent");
+        }
+        updateAutoRootUi();
     }
 
     private void applySoftRestart(boolean enabled) {

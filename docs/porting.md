@@ -1040,6 +1040,13 @@ use the throwaway shim described in Step 5.
 13. **Never widen the `timer_site` match to make a device calibrate.** The
     captured address is the slide anchor; a profile whose site is off writes
     the endgame to the wrong kernel address. Port the image instead.
+14. **Keep the diagnostic wording, or update the classifier with it.** The app
+    reads a failed run by matching literal `logf()` strings from the table in
+    [SKILL.md §11](../SKILL.md#11-diagnostics); renaming a line there turns
+    every report of that failure into `unknown_failure`. A port that adds a new
+    failure mode adds a signature too, with the certainty the table implies: a
+    wrong constant is `DETERMINISTIC`, a failed write `STRONG`, a lost race
+    `RACY`.
 
 If something goes wrong, [SKILL.md §11](../SKILL.md#11-diagnostics) maps the
 log lines (`victim not captured`, `bad base`, `fake cred spills`, …) to their

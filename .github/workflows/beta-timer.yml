@@ -197,6 +197,38 @@ jobs:
           grep -q 'BINARY_UPDATE_CHECK = false' "$f"
           ! grep -q 'BINARY_UPDATE_CHECK = true' "$f"
 
+      # Same optional telemetry wiring as release-timer.yml. Kept inline rather
+      # than shared because the two workflows patch different files and a
+      # composite action would need its own path handling for both.
+      - name: Point failure reporting at the Worker
+        shell: bash
+        env:
+          TELEMETRY_URL: ${{ vars.TELEMETRY_URL }}
+        run: |
+          set -euo pipefail
+          f=app/src/main/java/com/kpgc/timerroot/FailureReporter.java
+          if [ -z "${TELEMETRY_URL:-}" ]; then
+            echo "TELEMETRY_URL is not set; building without failure reporting"
+            grep -q 'static final String ENDPOINT = "";' "$f"
+            exit 0
+          fi
+          case "$TELEMETRY_URL" in
+            https://*) ;;
+            *) echo "TELEMETRY_URL must be an https origin" >&2; exit 1 ;;
+          esac
+          url="${TELEMETRY_URL%/}"
+          python3 - "$f" "$url" <<'PY'
+          import sys
+          path, url = sys.argv[1], sys.argv[2]
+          old = 'static final String ENDPOINT = "";'
+          new = 'static final String ENDPOINT = "%s";' % url
+          src = open(path, encoding="utf-8").read()
+          if src.count(old) != 1:
+              raise SystemExit("ENDPOINT declaration not found exactly once")
+          open(path, "w", encoding="utf-8").write(src.replace(old, new))
+          PY
+          grep -q "static final String ENDPOINT = \"$url\";" "$f"
+
       - name: Build app
         shell: bash
         run: |

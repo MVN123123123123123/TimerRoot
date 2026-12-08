@@ -859,7 +859,7 @@ Grep the log; each line maps to one cause.
 
 | Log | Cause | Fix |
 |---|---|---|
-| `victim not captured` | `timer_alloc` / `timer_site` wrong | re-derive F3 |
+| `victim not captured` (alone) | in the **plant** path: the scan saw no `kmem_cache_alloc` record for the target pid in that attempt — usually the exec thread had already exited or the burst landed late. The plant loop retries it. In the **probe** path it is preceded by `explain_timer_scan()`, whose line names the real cause | fix whichever line `explain_timer_scan()` printed instead; a bare plant-path miss with no explanation is race noise, so check spray/settle before re-deriving F3 |
 | `no call_site has low21 … (conf timer_site=…)` followed by `observed call_site=… low21=…` | the profile's `timer_site` belongs to another image; same `uname -r` is not enough (the low21 is KASLR-invariant, so this is a text-layout difference, not a bad slide) | port that device's boot.img (F3) — the observed `low21` narrows it to a known build; never relax the filter, the same value anchors the slide |
 | `N kmem_cache_alloc records …, none with bytes_req == bytes_alloc == …` | the trace works but `posix_timers_cache` has another object size | re-derive `timer_alloc` from `sizeof(struct k_itimer)`; compare `obj=` in the slabinfo line |
 | `the trace holds no kmem_cache_alloc record for pid …` | the `kmem:kmem_cache_alloc` event is not recording (tracefs instance without the event, or the enable write was rejected) | the binary now retries through `events/kmem/<event>/enable`; if it persists, check the tracefs instance |
@@ -973,6 +973,13 @@ of record.
     it is absent, F11 cannot land on that kernel: stop at F10 and mark the
     release *unsupported by configuration* instead of deriving further or
     retrying the plant.
+14. **Keep diagnostic wording stable, or update `FailureClassifier` with it.**
+    The app classifies a failed run by matching the literal strings in the
+    table in §11, so renaming one of those `logf()` lines silently downgrades
+    every report for that failure to `unknown_failure`. A new failure mode
+    gets a signature too, with the certainty its cause implies: a wrong
+    constant is `DETERMINISTIC`, a failed write is `STRONG`, and a lost race
+    is `RACY`.
 
 ---
 
