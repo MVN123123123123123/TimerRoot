@@ -41,7 +41,15 @@ final class FailureClassifier {
     private static final int MAX_SIGS = 6;
     private static final int TAIL_LINES = 12;
     private static final int TAIL_CHARS = 1200;
-
+    /**
+     * The whole run text a report may carry, matching UserService.MAX_OUTPUT,
+     * which is where the text is already truncated. The tail above is the
+     * readable digest; this is the raw evidence, and it is what a port that
+     * dies somewhere the signature table does not name actually needs. Keep in
+     * step with MAX_OUTPUT: a larger number here would be a cap that can never
+     * be reached.
+     */
+    static final int MAX_FULL_CHARS = 20000;
     /**
      * The exploit's plant loop bound in p7a/timer_p7a.c ("for a < 6"). Losing
      * every one of them is the retry budget exhausted, which is evidence,
@@ -72,9 +80,16 @@ final class FailureClassifier {
         final String why;
         /** The diagnostic lines worth keeping, addresses intact. */
         final String tail;
+        /**
+         * The run's console text, bounded by {@link #MAX_FULL_CHARS}, or "" on
+         * a clean run. {@link #tail} is the digest a human reads first; this is
+         * the evidence behind it, and it is what lets a new signature be
+         * written from a report instead of from a reproduction.
+         */
+        final String full;
 
         Verdict(boolean ok, List<String> sigs, String primary, int certainty,
-                boolean real, int attempts, String why, String tail) {
+                boolean real, int attempts, String why, String tail, String full) {
             this.ok = ok;
             this.sigs = sigs;
             this.primary = primary;
@@ -83,6 +98,7 @@ final class FailureClassifier {
             this.attempts = attempts;
             this.why = why;
             this.tail = tail;
+            this.full = full;
         }
 
         String certaintyName() {
@@ -257,7 +273,7 @@ final class FailureClassifier {
 
         if (ok) {
             return new Verdict(true, new ArrayList<String>(), "ok", RACY, false,
-                    attempts, "run reached its goal", tail(body, null));
+                    attempts, "run reached its goal", tail(body, null), "");
         }
 
         /*
@@ -286,7 +302,8 @@ final class FailureClassifier {
             return new Verdict(false,
                     new ArrayList<String>(Arrays.asList("profile_forced")),
                     "profile_forced", DETERMINISTIC, true, attempts,
-                    "profile gates skipped by force mode", why.toString());
+                    "profile gates skipped by force mode", why.toString(),
+                    full(body));
         }
 
         List<String> matched = new ArrayList<>();
@@ -378,7 +395,7 @@ final class FailureClassifier {
             primary = "unknown_failure";
         }
         return new Verdict(false, matched, primary, certainty, real, attempts,
-                why, tail(body, matched));
+                why, tail(body, matched), full(body));
     }
 
     private static int certaintyOf(String id) {
@@ -441,6 +458,36 @@ final class FailureClassifier {
             k = j;
         }
         return best;
+    }
+
+    /**
+     * The run text as evidence, bounded to {@link #MAX_FULL_CHARS}.
+     *
+     * When it has to cut, it keeps both ends: the banner at the top carries the
+     * device, kernel and resolved profile, and the failure is at the bottom, so
+     * keeping only the tail would throw away the half that says which machine
+     * the failure belongs to. The omitted middle is counted, not silent, so a
+     * reader can tell a short run from a truncated one.
+     */
+    private static String full(String body) {
+        String text = body == null ? "" : body;
+        if (text.length() <= MAX_FULL_CHARS) {
+            return text;
+        }
+        int head = MAX_FULL_CHARS * 2 / 5;
+        int tailAt = text.length() - (MAX_FULL_CHARS - head);
+        // End both halves on a line boundary so no line arrives half-written.
+        int headEnd = text.lastIndexOf('\n', head);
+        if (headEnd <= 0) {
+            headEnd = head;
+        }
+        int tailStart = text.indexOf('\n', tailAt);
+        if (tailStart < 0) {
+            tailStart = tailAt;
+        }
+        String omitted = "\n... " + (tailStart - headEnd) + " characters omitted"
+                + " ...\n";
+        return text.substring(0, headEnd) + omitted + text.substring(tailStart + 1);
     }
 
     /**

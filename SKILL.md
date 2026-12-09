@@ -994,6 +994,17 @@ of record.
     `base calibration failed`; that is the profile being wrong, not a bug in
     the flag. The app exposes it in Settings → Kernel profile and reports such a
     run as `profile_forced`, so a test is never counted as a real mismatch.
+16. **A failed run is uploaded whole, so `logf()` must not print anything that
+    identifies the person holding the phone.** The app sends the run's console
+    text — bounded to `UserService.MAX_OUTPUT` (20,000 chars, both ends kept
+    when it cuts) — and the Worker keeps it per signature, up to three runs.
+    So the log is not a private debugging aid any more. Addresses, uids,
+    errnos, slab geometry and `call_site` values are fine and wanted; a serial,
+    an IMEI, a MAC, an `androidboot.serialno=`, a path under `/data/data`, or a
+    user's own directory is not. `FailureReporter.Scrubber` strips the shapes
+    it can recognise, which is a backstop, not a licence: the first fix is to
+    not print the value. `--force` runs are sent too, which is intended — the
+    whole point is reading what a wrong profile did far from the phone.
 
 ---
 

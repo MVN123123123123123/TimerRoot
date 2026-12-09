@@ -1059,6 +1059,14 @@ use the throwaway shim described in Step 5.
     gates were skipped. Enable it in Settings under Kernel profile; it is
     reported as the `profile_forced` signature so a forced test never
     masquerades as a genuine mismatch.
+16. **Never `logf()` a value that identifies the person holding the phone.** A
+    failed run is uploaded whole — up to 20,000 characters of console text,
+    kept per signature — so the log is no longer a private aid. Addresses, uids,
+    errnos, slab geometry and `call_site` values are exactly what a report is
+    for and are fine. A serial, an IMEI/MEID, a MAC, `androidboot.serialno=`, a
+    `ro.build.fingerprint`, a path under `/data/data`, or anything a user typed
+    is not: `FailureReporter.Scrubber` catches the shapes it recognises, which
+    is a backstop, and the fix is to not print the value in the first place.
 
 If something goes wrong, [SKILL.md §11](../SKILL.md#11-diagnostics) maps the
 log lines (`victim not captured`, `bad base`, `fake cred spills`, …) to their

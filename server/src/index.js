@@ -22,12 +22,23 @@
  *   GET  /health                  liveness, no auth, no D1 access
  *   POST /v1/report               one classified failure (or success)
  *   GET  /v1/top?days=7&real=1    aggregate view          (ADMIN_TOKEN)
- *   GET  /v1/sig?fp=<fingerprint> one signature's evidence (ADMIN_TOKEN)
+ *   GET  /v1/sig?fp=<fp>&plain=1  one signature, with its kept runs (ADMIN_TOKEN)
  *   POST /v1/prune                drop stale detail       (ADMIN_TOKEN)
  */
 
-const MAX_BODY_BYTES = 16 * 1024;
+const MAX_BODY_BYTES = 64 * 1024;
 const MAX_DETAIL_CHARS = 1200;
+/**
+ * The full run text, matching FailureClassifier.MAX_FULL_CHARS in the app,
+ * which is itself bounded by UserService.MAX_OUTPUT before it ever gets here.
+ *
+ * Stored uncompressed on purpose. D1's free plan bills rows written, not bytes,
+ * and a sample rides in the sig_stats write that an accepted report makes
+ * anyway - so a whole run costs exactly what a 1200-character digest costs.
+ * Gzipping it would buy storage nobody is short of and hand whoever debugs a
+ * failure one more thing to fail at.
+ */
+const MAX_FULL_CHARS = 20000;
 const MAX_SIGS = 6;
 const MAX_SAMPLES = 3;
 /** Rows deleted per statement. One DELETE is one query against the request limit. */
@@ -215,10 +226,24 @@ async function ingest(request, env, ctx) {
       samples = [];
     }
   }
-  if (report.detail && samples.length < MAX_SAMPLES) {
-    // Detail is already scrubbed client-side; this refuses anything a modified
-    // client could send to make a sample useless or enormous.
-    samples.push({ t: now, d: report.detail.slice(0, MAX_DETAIL_CHARS) });
+  /*
+   * One sample per fingerprint, up to MAX_SAMPLES, and each carries the run's
+   * text plus the digest, so a signature holds a handful of complete runs
+   * rather than one truncated tail per report. The bound is the number of
+   * signatures, not the number of reports or devices: sig_stats never grows
+   * with traffic, which is what keeps this inside the 500 MB free tier even
+   * though one sample is now an order of magnitude larger.
+   */
+  if (samples.length < MAX_SAMPLES && (report.detail || report.full)) {
+    // Both fields are already scrubbed client-side; this refuses anything a
+    // modified client could send to make a sample useless or enormous.
+    samples.push({
+      t: now,
+      d: report.detail.slice(0, MAX_DETAIL_CHARS),
+      f: report.full.slice(0, MAX_FULL_CHARS),
+      v: report.appVersion,
+      b: report.binarySha,
+    });
   }
 
   /*
@@ -348,7 +373,8 @@ async function top(env, url) {
   const limit = clamp(int(url.searchParams.get("limit"), 50), 1, 200);
   const since = Math.floor(Date.now() / 1000) - days * 86400;
   const sql = `SELECT fingerprint, sig, sigs, certainty, real, reports, devices,
-                      mode, release, profile, first_seen, last_seen
+                      mode, release, profile, first_seen, last_seen,
+                      (samples <> '[]') AS has_sample
                  FROM sig_stats
                 WHERE last_seen >= ?1 ${realOnly ? "AND real = 1" : ""}
                 ORDER BY real DESC, devices DESC, reports DESC
@@ -369,7 +395,60 @@ async function one(env, url) {
             profile, app_version, binary_sha, attempts, detail
        FROM seen WHERE fingerprint = ?1 ORDER BY last_seen DESC LIMIT 50`
   ).bind(fp).all();
-  return json({ stats, seen: results }, 200);
+
+  /*
+   * samples is a JSON string in the column, and the whole point of keeping it
+   * is to read it. Handing back the escaped string would make every consumer
+   * parse it before it could print a log, so it is parsed here; a row written
+   * before samples carried `f` still works, it just has the digest only.
+   */
+  let samples = [];
+  try {
+    samples = JSON.parse(stats.samples || "[]");
+    if (!Array.isArray(samples)) samples = [];
+  } catch {
+    samples = [];
+  }
+  /*
+   * ?plain=1 renders each sample as the log a person actually wants to read,
+   * with the digest and the run text separated by a ruler. The debug case is
+   * "show me what happened", not "give me JSON to unmarshal", and curl is what
+   * this route gets called with.
+   */
+  if (url.searchParams.get("plain") === "1") {
+    const lines = [
+      `${stats.sig}  ${stats.certainty}  real=${stats.real}`,
+      `devices=${stats.devices} reports=${stats.reports}` +
+        `  ${stats.release || ""} ${stats.profile || ""}`.trimEnd(),
+      "",
+    ];
+    for (const s of samples) {
+      const who = [new Date(s.t * 1000).toISOString(), s.v || "",
+                   (s.b || "").slice(0, 12)].filter(Boolean).join(" ");
+      lines.push(`--- sample ${who} ---`);
+      lines.push("# digest");
+      lines.push(s.d || "(none)");
+      lines.push("# full run");
+      lines.push(s.f || "(not captured - report sent before full runs were kept)");
+      lines.push("");
+    }
+    if (!samples.length) lines.push("(no samples kept for this signature)");
+    return new Response(lines.join("\n"), {
+      status: 200,
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
+      },
+    });
+  }
+
+  /*
+   * Dropped from stats before it goes out: the same text is returned parsed
+   * below, and leaving it in as an escaped string would put every kept run in
+   * the body twice.
+   */
+  if (stats.samples !== undefined) delete stats.samples;
+  return json({ stats, samples, seen: results }, 200);
 }
 
 /**
@@ -498,6 +577,12 @@ function normalise(b) {
     binarySha: /^[0-9a-f]{8,64}$/.test(String(b.binarySha || "")) ? String(b.binarySha) : "",
     attempts: clamp(int(b.attempts, 0), 0, 99),
     detail: str(b.detail, MAX_DETAIL_CHARS),
+    /*
+     * Not stored in seen: a sample is kept once per signature, so writing it to
+     * every device row would multiply the largest field by the device count for
+     * no extra evidence. It only rides into sig_stats.samples.
+     */
+    full: tailStr(b.full, MAX_FULL_CHARS),
   };
 }
 
@@ -583,6 +668,20 @@ function clamp(n, lo, hi) {
 function str(v, max) {
   if (typeof v !== "string") return "";
   return v.length > max ? v.slice(0, max) : v;
+}
+
+/**
+ * The same length guard as str(), but keeping the end.
+ *
+ * Only the full run uses this. The app already bounds it and keeps both ends
+ * with an "omitted" marker, so this only ever fires for a client that is not
+ * this app - in which case the banner it would keep is redundant with the
+ * release and profile columns, while the failure at the bottom is the whole
+ * reason a run is being read.
+ */
+function tailStr(v, max) {
+  if (typeof v !== "string") return "";
+  return v.length > max ? v.slice(v.length - max) : v;
 }
 
 function json(body, status) {

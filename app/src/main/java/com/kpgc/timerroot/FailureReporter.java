@@ -82,8 +82,19 @@ final class FailureReporter {
      * - this is evidence a loop keeps losing, not one bad boot.
      */
     private static final int RACY_PROMOTION_COUNT = 3;
-    /** Queued reports held on device while offline. */
-    private static final int MAX_QUEUE = 12;
+    /**
+     * Queued reports held on device while offline.
+     *
+     * Each entry now carries the whole run text rather than a digest, so this
+     * is a byte bound as much as a count: a report is roughly 21 KB, so six is
+     * about 130 KB in one preferences file that is rewritten on every queue
+     * change. Twelve was a quarter of a megabyte, which is too much to rewrite
+     * each time a report is queued. Six is also what the server accepts per
+     * day, so a phone offline overnight can still hand back a full day's
+     * worth; past that the oldest goes, which is the right end to lose since
+     * the newest describes the current build.
+     */
+    private static final int MAX_QUEUE = 6;
     private static final int MAX_DETAIL_CHARS = 1200;
     private static final int CONNECT_TIMEOUT_MS = 12000;
     private static final int READ_TIMEOUT_MS = 18000;
@@ -554,6 +565,17 @@ final class FailureReporter {
             o.put("binarySha", binarySha == null ? "" : binarySha);
             o.put("attempts", v.attempts);
             o.put("detail", Scrubber.scrub(v.tail, MAX_DETAIL_CHARS));
+            /*
+             * The whole run, not just the digest. Both go: detail is what the
+             * aggregate and the views already read, full is the evidence a new
+             * signature gets written from. A clean run carries neither - there
+             * is nothing to debug in one. The cap is the classifier's own,
+             * rather than a second copy of the number that could drift from it;
+             * the scrubber still runs because it strips label patterns, and a
+             * full run is the only text large enough to contain one.
+             */
+            o.put("full", v.ok ? "" : Scrubber.scrub(v.full,
+                    FailureClassifier.MAX_FULL_CHARS));
             return o;
         } catch (Throwable t) {
             return new JSONObject();
@@ -646,6 +668,12 @@ final class FailureReporter {
      * text leaves. The exploit's own lines are addresses, uids and errnos, so
      * this is mostly belt and braces: it also removes a MAC, an IMEI-shaped
      * number and an email, in case a shell error ever carries one.
+     *
+     * The console text a full run carries is larger than the digest this used
+     * to see, and a shell command's own echo is where an identity-bearing value
+     * would appear, so the patterns are aimed at that shape too: anything that
+     * looks like "serial=..." in any case, an IMEI/MEID where the label is
+     * separated from the value by a quote or a comma, and a 32-hex android id.
      */
     static final class Scrubber {
         private Scrubber() {
@@ -655,11 +683,20 @@ final class FailureReporter {
             if (text == null) {
                 return "";
             }
+            /*
+             * Labelled rules run before the bare-digit ones. Both redact, but
+             * "imei=<redacted>" says which field it was while a generic <15d>
+             * only says a number was there, and the bare-digit rule would win
+             * by stripping the label's own value first if it came earlier.
+             */
             String s = text
+                    .replaceAll("(?i)\\b(serial|imei|meid|android_id|androidid)"
+                            + "\\s*[=:,]\\s*[\\\"']?[A-Za-z0-9_-]+", "$1=<redacted>")
+                    .replaceAll("(?i)androidboot\\.(serialno|serial)=[A-Za-z0-9_]+",
+                            "androidboot.$1=<redacted>")
                     .replaceAll("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}", "<mac>")
                     .replaceAll("[\\w.+-]+@[\\w-]+\\.[\\w.]+", "<email>")
-                    .replaceAll("\\b\\d{15}\\b", "<15d>")
-                    .replaceAll("(?i)\\b(serial|imei|android_id)\\s*[=:]\\s*\\S+", "$1=<redacted>");
+                    .replaceAll("\\b\\d{15}\\b", "<15d>");
             if (s.length() > max) {
                 s = s.substring(s.length() - max);
             }

@@ -2,9 +2,10 @@
 """
 Read and clean the TimerRoot telemetry database.
 
-Three jobs, all of them the operator's hands on the D1 database:
+Four jobs, all of them the operator's hands on the D1 database:
 
   report   what is failing, aggregated, worst first. Read-only.
+  show     the full run text kept for one signature.
   prune    delete stale detail rows, keeping the permanent aggregate.
   wipe     delete EVERYTHING. This is the "I am done with this service" path.
 
@@ -24,6 +25,7 @@ given.
 Usage:
     python3 tools/telemetry/collect.py report
     python3 tools/telemetry/collect.py report --days 3 --real
+    python3 tools/telemetry/collect.py show 1a2b3c4d...
     python3 tools/telemetry/collect.py prune --retention-days 14 --dry-run
     python3 tools/telemetry/collect.py wipe --yes
 
@@ -31,8 +33,10 @@ Exit codes: 0 ok, 1 usage/config error, 2 API error.
 """
 
 import argparse
+import datetime
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -127,7 +131,9 @@ def cmd_report(args, account, database_id, token):
         where += " AND real = 1"
     rows, _ = execute(
         account, database_id, token,
-        "SELECT sig, certainty, real, reports, devices, mode, release, profile,"
+        "SELECT fingerprint, sig, certainty, real, reports, devices, mode,"
+        " release, profile,"
+        " (samples <> '[]') AS has_sample,"
         " datetime(first_seen,'unixepoch') AS first_seen,"
         " datetime(last_seen,'unixepoch') AS last_seen"
         f" FROM sig_stats WHERE {where}"
@@ -143,14 +149,69 @@ def cmd_report(args, account, database_id, token):
     width = max(len(str(r.get("sig", ""))) for r in rows)
     for r in rows:
         flag = "REAL" if r.get("real") else "    "
-        print(f"{flag}  {str(r.get('sig', '')):<{width}}  "
+        # A log marker means a full run is stored and `show` will print it;
+        # without one the signature has no evidence to read.
+        log = "log " if r.get("has_sample") else "    "
+        print(f"{flag}  {log} {str(r.get('sig', '')):<{width}}  "
               f"dev={r.get('devices', 0):<4} rep={r.get('reports', 0):<5} "
               f"{r.get('certainty', '')}  {r.get('mode', '')}")
         detail = " / ".join(str(r.get(k) or "") for k in ("release", "profile")
                             if r.get(k))
         if detail:
-            print(f"        {detail}")
-        print(f"        seen {r.get('first_seen', '?')} .. {r.get('last_seen', '?')}")
+            print(f"             {detail}")
+        print(f"             seen {r.get('first_seen', '?')} .. {r.get('last_seen', '?')}")
+        if r.get("has_sample"):
+            print(f"             full run: collect.py show {r.get('fingerprint')}")
+
+
+def cmd_show(args, account, database_id, token):
+    """
+    Prints the kept runs for one signature.
+
+    The routes already return this, but getting at it otherwise means knowing
+    the fingerprint, the Worker origin and the admin token, and then unwrapping
+    JSON to read a log. This is the command that gets run at 2am.
+    """
+    # The fingerprint is a hash the app made and the Worker only ever stored
+    # after checking this same shape. Rechecking it here is what keeps a
+    # mistyped argument from becoming something the database has to parse.
+    fp = args.fingerprint.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{8,64}", fp):
+        raise SystemExit(f"not a fingerprint: {args.fingerprint!r}"
+                         " (expected 8-64 lowercase hex characters)")
+    rows, _ = execute(
+        account, database_id, token,
+        "SELECT sig, certainty, real, reports, devices, release, profile,"
+        " samples FROM sig_stats"
+        f" WHERE fingerprint = '{fp}'")
+    if not rows:
+        raise SystemExit(f"no signature with fingerprint {fp}")
+    r = rows[0]
+    print(f"{r['sig']}  {r['certainty']}  "
+          f"{'REAL' if r['real'] else 'suspected'}")
+    print(f"devices={r['devices']} reports={r['reports']}")
+    if r.get("release") or r.get("profile"):
+        print(f"{r.get('release') or ''}  {r.get('profile') or ''}".strip())
+    try:
+        samples = json.loads(r.get("samples") or "[]")
+    except ValueError:
+        samples = []
+    if not samples:
+        print("\nno samples kept for this signature")
+        return
+    for s in samples:
+        when = datetime.datetime.fromtimestamp(
+            int(s.get("t", 0)), datetime.timezone.utc).isoformat()
+        print(f"\n--- sample {when} {s.get('v', '')} "
+              f"{str(s.get('b', ''))[:12]} ---")
+        print("# digest")
+        print(s.get("d") or "(none)")
+        print("# full run")
+        if s.get("f"):
+            print(s["f"])
+        else:
+            print("(not captured - this report was sent before full runs"
+                  " were kept)")
 
 
 def charge(account, database_id, token, rows):
@@ -261,6 +322,9 @@ def main(argv):
                      help="only signatures promoted to real")
     rep.add_argument("--limit", type=int, default=50)
 
+    shw = sub.add_parser("show", help="print the runs kept for one signature")
+    shw.add_argument("fingerprint", help="from the report output")
+
     prn = sub.add_parser("prune", help="delete stale detail rows")
     prn.add_argument("--retention-days", type=int, default=30)
     prn.add_argument("--batch", type=int, default=1000)
@@ -285,6 +349,8 @@ def main(argv):
 
     if args.command == "report":
         cmd_report(args, args.account, database_id, args.token)
+    elif args.command == "show":
+        cmd_show(args, args.account, database_id, args.token)
     elif args.command == "prune":
         cmd_prune(args, args.account, database_id, args.token)
     elif args.command == "wipe":
