@@ -142,6 +142,19 @@ That order *is* the exploit: the stale timer node is left in a freed slab page,
 and the freed page is still reachable when the exploit reclaims it. If the
 order is fixed, **stop — there is no port**.
 
+`exec_mmap` and `exec_task_namespaces` are inlined on some families, so the
+sequence you actually see is shorter than the canonical one — that is not a
+fix. Seen on the 2026-12 batch:
+
+```
+6.1.157 / 6.1.162     exec_mmap -> posix_cpu_timers_exit -> exit_itimers
+6.6.30                exec_task_namespaces -> posix_cpu_timers_exit -> exit_itimers
+6.12.69               exec_mmap -> exec_task_namespaces -> posix_cpu_timers_exit -> exit_itimers
+6.18.21               exec_task_namespaces -> posix_cpu_timers_exit -> exit_itimers
+```
+
+What decides is `posix_cpu_timers_exit` still preceding `exit_itimers`.
+
 Log the banner, fingerprint, page size and the call sequence.
 
 ---
@@ -281,6 +294,21 @@ Log the hashes, symbol count and the three slabinfo lines.
   7-10 GB zip. Take the build the device actually runs — the CN build for
   CN-first models, otherwise the newest global/EEA one — because the banner,
   not the model name, is the identity.
+
+  For a list of code points, `timerroot-port/xiaomi/fetch_latest_boot.py`
+  looks each one up in XiaomiFirmwareUpdater's `miui-updates-tracker`
+  `data/latest.yml`, which names the newest stable full package per regional
+  variant; it ranks by Android release before build date (a lagging region can
+  still serve the previous Android release after another has moved on) and
+  drops any image whose `Linux version` banner is below 6.1. Its `--stage`
+  mode writes `work/xi/<cn>_os<N>-boot/` (`boot.img`, `kernel.raw`,
+  `pagesize`, and — where the payload has one — `vendor_boot.img`) plus a
+  `-vb/` directory, which is exactly what `scripts/derive_conf.py` wants.
+  Some legacy payloads have no `vendor_boot` at all (`gale`, the Redmi 13C /
+  POCO C65 `6.6.30`): then there is no
+  `android_arch_task_struct_size` and no `task_struct_vendor_size_setup`, so
+  `task_alloc_bytes` is the BTF `sizeof(task_struct)`. Confirm that from the
+  symbol, not from the missing key.
 - **Honor / MagicOS** — `timerroot-port/honor/honor.py`. Honor publishes no
   browsable index, but the CDN under `update.hihonorcdn.com/TDS/data/bl/files/`
   is anonymous: `v{id}/f1/full/filelist.xml` names that id's zip and
@@ -388,10 +416,21 @@ sequence**, never by symbol name alone.
   similar call bracketed by `current->alloc_tag` swaps; that is the profiling
   path, not the one you want. The return address (`bl` + 4) matters because the
   planted fake node is what the reload at that address sees.
+  The twin is easy to mistake for a distinct site: on `hongkong` both load `x0`
+  from the same `posix_timers_cache` and both pass `w1=#0xdc0`, and they sit at
+  `0xffffffc0802111a0` and `0xffffffc08021155c`. The tell is the
+  `ldr xN,[x24,#0x50]` / `str` before the `bl` and the restore after it. Collect
+  every candidate and drop the tagged one; never take the first cachep read.
 - **`copy_process_low21`** — the low 21 bits of the return address of the
   `task_struct` allocation from `copy_process()` (or from `dup_task_struct()`
   on kernels where it is a separate function). The exploit searches trace
   records for that 21-bit match.
+  Which of the two holds the `bl` varies **inside one family**: the 6.18.21
+  Xiaomi 18 Pro keeps a standalone `dup_task_struct` (`0xf4c10`), while
+  `dijun`, `tornado` and the 6.12.69 `prague` inline it into `copy_process`
+  (`0x1f2ec8`, `0x14d98`, `0xdda1c`). The alloc-tag twin problem applies here
+  too — `copy_process` shows two `kmem_cache_alloc_node_noprof` returns, and
+  only one is untagged.
 
   Both addresses need the `posix_timers_cache` variable itself, and on an LTO
   build that name can be gone from `kallsyms`: the variable is
@@ -465,6 +504,14 @@ Start with `sizeof(task_struct)` from BTF. On 6.6+ a firmware parameter
 — look in the vendor `dtb` / bootconfig of `vendor_boot.img` / `dtbo.img`.
 Known settings range from none to 512, 784 and 1024 bytes. Store the final
 value in `task_alloc_bytes`.
+
+A payload with **no `vendor_boot` partition at all** cannot set it. The Redmi
+13C / POCO C65 `gale` (`6.6.30-…-g6b55ce738535`, OS2.0.214.0.VGPEUXM) ships the
+legacy pre-GKI layout (`boot`, `dtbo`, `md1img`, `preloader`, no
+`vendor_boot`) and its vmlinux has no `task_struct_vendor_size_setup`, so
+`task_alloc_bytes` is the BTF `0x12c0`. Do not read that as the silent-zero
+trap: the trap is a kernel that has the hook with an unread parameter. Check
+for the symbol.
 
 Which value to record depends on what `scan_task_allocs()` will compare against
 on the platform the conf is for. The scan matches the conf value, the conf

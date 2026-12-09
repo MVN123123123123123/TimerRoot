@@ -3490,3 +3490,122 @@ hold the run. F12–F16 still need hardware.
 - **`android_arch_task_struct_size` can live only in the dtb.** The bootconfig
   text is small and, on this build, does not carry the key; the dtb trailer
   does, once per DT node. Scan the whole `dtb`, not the `bootconfig` file.
+
+---
+
+## Batch port — the 22 newest Xiaomi/Redmi/POCO builds without a profile
+
+`timerroot-port/latest-boot-images/` holds the newest factory `boot.img` for
+every code point in `timerroot-port/planned-port-devices.md` (70 kept, 4 twins
+hardlinked, 11 dropped below kernel 6.1). Cross-checking those banners against
+`conf/` left 22 devices with no profile for the kernel they actually run, in
+ten distinct payloads. All ten are now ported; the other 48 devices in that
+set already matched an existing profile exactly.
+
+### The ten payloads
+
+| release | devices | kernel sha256 (16) | `timer_site` | `copy_process_low21` |
+|---|---|---|---|---|
+| `6.1.157-…-g14047afecd8b-ab16012876` | chenfeng, flourite, houji, manet, peridot, ruyi, shennong, zorn | `9d6df641a20f79b8` | `0xffffffc008192b38` | `0xab948` |
+| `6.1.157-…-g22bc711aead3-ab15897457` | malachite, warm | `e213b757e560b656` | `0xffffffc008192ba4` | `0xab948` |
+| `6.1.157-…-g78a0a76cd7b7-ab15497637` | amethyst, spring | `ac1b05ffb5cdb75d` | `0xffffffc008193300` | `0xac148` |
+| `6.1.157-…-gb3d4cdadf339-ab16160610` | lapis | `64f44a29f1c0e52d` | `0xffffffc008192b38` | `0xab948` |
+| `6.1.162-…-gddab21e1a7ae-ab16416853` | degas, duchamp, rothko | `e856f5d343ffb00b` | `0xffffffc008192860` | `0xab868` |
+| `6.6.30-…-g6b55ce738535-4k` | gale | `a1920914846e64d5` | `0xffffffc0801885ec` | `0xaa19c` |
+| `6.12.69-…-g586bfab1b9c5-abogki536749445-4k` | prague | `f4f68502fc9af904` | `0xffffffc0801f9260` | `0xdda1c` |
+| `6.18.21-…-g284297031c53-abogki553682993-4k` | dijun | `1a971c836ff10b7f` | `0xffffffc08042aa68` | `0x1f2ec8` |
+| `6.18.21-…-g73d8f0bd19e0-ab16191870-4k` | tornado | `627750a1776c7ac2` | `0xffffffc0803dd224` | `0x14d98` |
+| `6.18.21-…-g805aa6adea19-abogki576585092-4k` | hongkong, madrid | `b96b9dd3fa4f42dd` | `0xffffffc0802111a0` | `0xf4c10` |
+
+Each profile is named for its banner and lists every device that ships the
+byte-identical Image, so one conf covers a whole group where the payload
+really is shared. `conf/6.1.157-…-g2de7246565ac-mi.conf` (the previous `zorn`
+profile) stays: that is a different kernel, not a rename.
+
+### F1 — the bug is present in all ten
+
+`begin_new_exec()` call order, disassembled per vmlinux:
+
+| family | order |
+|---|---|
+| 6.1.157 / 6.1.162 (all five) | `exec_mmap` -> `posix_cpu_timers_exit` -> `exit_itimers` |
+| 6.6.30 `gale` | `exec_task_namespaces` -> `posix_cpu_timers_exit` -> `exit_itimers` |
+| 6.12.69 `prague` | `exec_mmap` -> `exec_task_namespaces` -> `posix_cpu_timers_exit` -> `exit_itimers` |
+| 6.18.21 (all three) | `exec_task_namespaces` -> `posix_cpu_timers_exit` -> `exit_itimers` |
+
+VULNERABLE on all ten. The 6.6/6.18 images inline `exec_mmap`, so it does not
+appear as its own `bl`; the stale node is still dropped by `exit_itimers`
+after `posix_cpu_timers_exit` has run.
+
+### F2–F5 — derivation
+
+Every value comes from `scripts/derive_conf.py` against the factory
+`boot.img`/`kernel.raw` + its `vendor_boot.img`, and the evidence is in each
+conf header (boot/Image/vmlinux/btf sha256, the `kmem_cache_create` size, both
+call sites with their `x0` source symbol, the BTF sets, the vendor extension
+and the LSM blob order).
+
+- **Two call sites on 6.12/6.18.** `do_timer_create` (and `alloc_posix_timer`)
+  and `dup_task_struct`/`copy_process` each contain a *second*
+  `bl kmem_cache_alloc_noprof` that allocates the same cachep. That is the
+  alloc-tag twin: it brackets the call with a `current->alloc_tag`
+  save/restore (`ldr xN,[x24,#0x50]` / `str` before, restore after). The
+  first, untagged site is the one the profile pins; `derive_conf` filters the
+  tagged candidate out when a second exists. `validate_conf.py` prints both and
+  confirms the conf value matches the chosen one.
+- **`gale` ships no `vendor_boot` at all.** Its payload is the legacy
+  pre-GKI layout (`boot`, `dtbo`, `md1img`, `preloader`, no `vendor_boot`), and
+  the vmlinux has no `task_struct_vendor_size_setup`, so there is no
+  `android_arch_task_struct_size` to find and `task_alloc_bytes` is the BTF
+  `sizeof(task_struct)` `0x12c0`. Deriving it without `--vendor-boot` was
+  correct here, not a silent zero.
+- **6.12/6.18 carry `android_arch_task_struct_size=1024`.** `task_alloc_bytes`
+  is `0x1440+0x400 = 0x1840` (`prague`) and `0x1280+0x400 = 0x1680` (the three
+  6.18.21 builds). `alloc_req_off` is `0x18` on 6.18 (the `__data_loc name`
+  field) and `0x10` everywhere else.
+- **6.6.30 `gale` is the first 6.6 profile here whose `cred` is `0xb8` with an
+  8-byte `usage`**, i.e. the 6.6 row of the cheat sheet, not the 6.1 row.
+- **LSM blobs.** All ten resolve from `CONFIG_LSM` plus the compiled blob
+  sizes: `selinux_blob_off = 0x0` for the 6.1/6.6 builds (SELinux is the only
+  cred-blob contributor, or follows one that is a negative-order no-op), `0x8`
+  for `prague` (landlock registers 8), `0x10` for 6.18.21 (landlock 11 ->
+  `ALIGN(11,8)=16`).
+- **Every 6.1 profile sets `pcp_free = 1`** (PCP-list free, so the reclaim
+  gates on `/proc/slabinfo`); the 6.6/6.12/6.18 ones do not.
+
+### F6 — static validation
+
+`validate_conf.py`: **0 errors on all ten.** It cross-checks against each
+`vmlinux.elf` + `btf.bin` and reports 6/6 symbols matching, the call site, the
+`copy_process` low21 set, and `alloc_req_off` against BTF on every profile.
+
+`--selfcheck` in QEMU against the real Image: **0 failures on all ten.**
+Wrong-banner refusal: ten pairs (each profile booted against a *different*
+build's Image) all stop at `conf release mismatch` before any kernel access —
+including the two near-miss 6.1.157 pairs whose `timer_site` differs by a
+handful of bytes.
+
+### F7–F11 — QEMU against the factory Image
+
+All ten pass on the first attempt, run as uid 2000 through `runhigh`:
+
+| profile | slabinfo | F7 | F8 | F9 | F10 | F11 |
+|---|---|---|---|---|---|---|
+| `6.1.157-g14047afecd8b` | pass | pass | `a=263 f=261 n=1029` | 4096/4096 | 512/512 | `resuid=0/0/2000` |
+| `6.1.157-gb3d4cdadf339` | pass | pass | `a=263 f=261 n=1029` | 4096/4096 | 512/512 | `resuid=0/0/2000` |
+| `6.1.162-gddab21e1a7ae` | pass | pass | `a=263 f=261 n=1029` | 4096/4096 | 512/512 | `resuid=0/0/2000` |
+| `6.1.157-g22bc711aead3` | pass | pass | `a=263 f=261 n=1029` | 4096/4096 | 512/512 | `resuid=0/0/2000` |
+| `6.1.157-g78a0a76cd7b7` | pass | pass | `a=263 f=261 n=1029` | 4096/4096 | 512/512 | `resuid=0/0/2000` |
+| `6.6.30-g6b55ce738535` | pass | pass | `a=275 f=273 n=1029` | 4096/4096 | 512/512 | `resuid=0/0/2000` |
+| `6.12.69-g586bfab1b9c5` | pass | pass | `a=334 f=332 n=1029` | 4096/4096 | 512/512 | `resuid=0/0/2000` |
+| `6.18.21-g284297031c53` | pass | pass | `a=320 f=318 n=1041` | 4096/4096 | 512/512 | `resuid=0/0/2000` |
+| `6.18.21-g73d8f0bd19e0` | pass | pass | `a=320 f=318 n=1040` | 4096/4096 | 512/512 | `resuid=0/0/2000` |
+| `6.18.21-g805aa6adea19` | pass | pass | `a=320 f=318 n=1031` | 4096/4096 | 512/512 | `resuid=0/0/2000` |
+
+`logs/` holds each gate transcript; `logs/mass-62.json` is the whole-suite
+sweep. **65/65 generic profiles pass every gate** (the 19 `samsung-*` rows that
+fail are the pre-existing Samsung profiles whose factory artifacts are not in
+this workspace — unrelated to this batch).
+
+F12–F16 still need hardware. Every device in
+`timerroot-port/latest-boot-images/` now maps to a profile: 70/70.

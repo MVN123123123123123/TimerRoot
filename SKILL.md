@@ -76,7 +76,7 @@ BTF — the table is a prior, not a substitute).
 | timer alloc fn | `do_timer_create` → `kmem_cache_alloc` | same | same (non-`_noprof` name) | `alloc_posix_timer` → `kmem_cache_alloc_noprof` | `alloc_posix_timer` → `kmem_cache_alloc_noprof` |
 | `timer_alloc` (sizeof k_itimer) | `0x108` | `0x108` | `0x108` | `0x100` | `0x180` |
 | `timer_node_off` | `0x78` | `0x78` | `0x78` | `0x78` | **`0xe0`** (k_itimer grew `rcuref`) |
-| task alloc fn | `dup_task_struct` → `kmem_cache_alloc` (no `_node` here) | `dup_task_struct` → `kmem_cache_alloc_node` | inlined in `copy_process` → `kmem_cache_alloc_node_noprof` | inlined → `_noprof` | `dup_task_struct` → `_noprof` |
+| task alloc fn | `dup_task_struct` → `kmem_cache_alloc` (no `_node` here) | `dup_task_struct` → `kmem_cache_alloc_node` | inlined in `copy_process` → `kmem_cache_alloc_node_noprof` | inlined → `_noprof` | either `dup_task_struct` or inlined in `copy_process` → `_noprof` |
 | `sizeof(task_struct)` | `0x1200` | `0x12c0` | `0x12c0` | `0x1440` | `0x1280` |
 | vendor ext present | no (`arch_task_struct_size` absent) | factory Image: no; **firmware can set it** — Nov 2026 Pixel monthly (`CP4A.261105.040`) boots `android_arch_task_struct_size=784` on the cmdline (verified on lynx: `dup_task_struct` records `bytes_req=5584` = `0x12c0+0x310`, slabinfo object 5632) | setup exists, factory images don't set it | yes (`=512`/`784`/`1024`) | yes (`=1024`) |
 | `sizeof(cred)` / `usage` width | `0xb0` / 4B | `0xb0` / 4B | `0xb8` / 8B | `0xb8` / 8B | `0xb8` / 8B |
@@ -215,6 +215,7 @@ harness in `work/qemu/` — PORT_LOG.md uses the absolute paths). Keep extracted
 | `fetchvb.sh`, `fetchdtbo_all.sh` | same for `vendor_boot` / `dtbo` (needed in step 2) |
 | `timerroot-port/pixel/fetch_boot.py` | Pixel: `boot.img` + `kernel_16k` + `vendor_boot.img` + `init_boot.img` + `dtbo.img` out of the factory zip by HTTP range |
 | `timerroot-port/xiaomi/fetch_xi.py` | Xiaomi/Redmi/POCO: all three partitions in one pass from a HyperOS **full** OTA, plus a per-device `manifest.json` with hashes |
+| `timerroot-port/xiaomi/fetch_latest_boot.py` | Xiaomi/Redmi/POCO: newest `boot.img` for a whole device list, build chosen from the miui-updates-tracker `latest.yml`, kernel banner checked against the 6.1 floor |
 | `timerroot-port/xiaomi/{summarize,verify_payloads}.py` | index the fetched banners and prove which devices share a byte-identical `Image` |
 | `timerroot-port/fetch_boot.py` | OPPO/OnePlus/realme + vivo: update-check resolve, then `boot`/`init_boot`/`vendor_boot`/`dtbo` by range |
 | `timerroot-port/honor/honor.py` | Honor/MagicOS: sweep the anonymous hihonorcdn id space, resolve a build string to its base/cust/preload zips, extract the same four partitions plus `Image`, `btf.bin` and the embedded kernel config |
@@ -231,17 +232,20 @@ Pixel images are ~10-15 GB but the inner `image-*.zip` is **stored**, so
 `task_alloc_bytes` and `slab_order`.
 
 Xiaomi ships one GKI payload across a generation, so a new device often lands
-on a profile that already exists: of the 32 Xiaomi/Redmi/POCO images in
-`timerroot-port/xiaomi/`, 14 are byte-identical to an already-ported payload
-(the Xiaomi 14 `houji` kernel equals the Redmi Note 15 Pro+ `flourite` one).
+on a profile that already exists: of the 70 Xiaomi/Redmi/POCO images now in
+`timerroot-port/latest-boot-images/`, only 23 distinct kernels appear — the
+8-device `6.1.157-g14047afecd8b` group is one payload shared by `chenfeng`,
+`flourite`, `houji`, `manet`, `peridot`, `ruyi`, `shennong` and `zorn`.
 Hash the *decompressed* `Image` before treating a release-string match as the
 same port — `verify_payloads.py` does exactly that. Only the **full** OTA
 (`*-ota_full-*.zip`) carries a `payload.bin`; recovery incrementals do not.
-| `unpack_bootimg`, `extract-vmlinux` / LZ4 unwrap | `boot.img` → kernel → raw `Image`/vmlinux |
-| `vmlinux-to-elf` | kallsyms ELF when `nm` on the bare vmlinux comes up short |
-| `derive.py`, `sitecheck.py`, `blobsim2.py`, `evidence.py` | step 2 |
-| `scripts/derive_conf.py` | step 2 end-to-end from raw/compressed `Image` or `boot.img` + BTF + raw/compressed `vendor_boot`; `--samsung` derives and cross-checks DEFEX, `--inspect-samsung` works without BTF (in-repo; fails closed) |
-| `validate_conf.py` | step 4 |
+To sweep many code points at once, `fetch_latest_boot.py` reads
+XiaomiFirmwareUpdater's `miui-updates-tracker` `data/latest.yml` (newest
+stable recovery package per regional variant), prefers the highest Android
+release over the newest calendar date, and keeps a device only if the
+decompressed kernel banner is 6.1 or newer. `--stage` also pulls
+`vendor_boot`/`dtbo` into `work/xi/<cn>_os<N>-boot` ready for
+`derive_conf.py`.
 
 Keep `init_boot.img` too on Android 13+; init moved there. For an access audit,
 decode the policy in `vendor_boot`, inspect `adbd`'s compiled groups, disassemble
@@ -347,10 +351,21 @@ never writes a partial conf.
 The `posix_timers_cache` object is allocated in `do_timer_create()` (5.15–6.6)
 or `alloc_posix_timer()` (6.12+). Find the `bl kmem_cache_alloc[_noprof]`
 whose `x0` is fed by `adrp`+`ldr` from the global that the init function
-(`init_posix_timers`, sometimes emitted as `__initstub__kmod_posix_timers__…`)
-stores the `kmem_cache_create` return value into. `sitecheck.py` does that
-dataflow and separates the real site from the `current->alloc_tag` profiling
-path (6.12/6.18 have a second `bl` bracketed by alloc-tag swaps — not it).
+(`init_posix_timers`, sometimes emitted as `__initstub__kmod_posix_timers__…`;
+6.18 folds it into `posixtimer_init`) stores the `kmem_cache_create` return
+value into. `sitecheck.py` does that dataflow and separates the real site from
+the `current->alloc_tag` profiling path (6.12/6.18 have a second `bl`
+bracketed by alloc-tag swaps — not it).
+
+There can be **two** such candidates in one function and the second one is not
+a different alloc: `do_timer_create` on `hongkong` has the plain site at
+`0xffffffc0802111a0` and an alloc-tag twin at `0xffffffc08021155c`, both
+loading `x0` from the same `posix_timers_cache` and both passing `w1=#0xdc0`.
+The twin is recognisable by the `ldr xN,[x24,#0x50]` / `str` before the call
+and the restore `str x21,[x24,#0x50]` after it. `find_cache_alloc_site()`
+drops the tagged candidate whenever a second one exists and returns the plain
+site; treat the built-in cachep read of `posix_timers_cache` as insufficient
+evidence on its own.
 
 **That global may have no name.** It is `static __ro_after_init`, and an LTO
 build can fold it into an anonymous `__timer_data.N` kallsyms slot, so
@@ -387,11 +402,20 @@ the profile's site matches nothing; port that device, do not relax the filter.
 
 The `task_struct` allocation is
 `kmem_cache_alloc[_node][_noprof](task_struct_cachep, …)`, reached from
-`copy_process()` directly (inlined `dup_task_struct`, 6.6/6.12) or through a
-standalone `dup_task_struct` (5.15/6.1/6.18 — read the return address from the
-`dup_task_struct` body, that is where the call lives). Take the low 21 bits
-of the return address (`bl` + 4) — the exploit scans trace records for that
-21-bit match.
+`copy_process()` directly (inlined `dup_task_struct`) or through a
+standalone `dup_task_struct` — read the return address from inside whichever
+body actually holds the `bl`. Take the low 21 bits of the return address
+(`bl` + 4) — the exploit scans trace records for that 21-bit match.
+
+**Which of the two it is can differ inside one family.** The four 6.18.21
+Xiaomi payloads split both ways: `hongkong`/`madrid` keep a standalone
+`dup_task_struct` (`low21 0xf4c10`), while `dijun`, `tornado` and the 6.12.69
+`prague` inline it into `copy_process` (`0x1f2ec8`, `0x14d98`, `0xdda1c`). Both
+also carry a second alloc-tag-twin `bl` that allocates the same cachep, so a
+scan that just takes "the first `kmem_cache_alloc_node_noprof` in
+`copy_process`" can pin the wrong return address. Collect every candidate,
+drop the one bracketed by `current->alloc_tag` save/restore, and confirm the
+survivor against the trace at F9.
 
 ### Six symbols (F5)
 
@@ -452,6 +476,15 @@ conventions and both are correct: the 6.12 profiles carry
 `0x12c0` (QEMU, which sets no vendor parameter, matches that one). Copy the
 convention of the nearest conf in the same family instead of inventing a
 value.
+
+**A payload can have no `vendor_boot` at all.** `gale` (Redmi 13C / POCO C65,
+`6.6.30-…-g6b55ce738535`, OS2.0.214.0.VGPEUXM) ships the legacy pre-GKI layout
+— `boot`, `dtbo`, `md1img`, `preloader`, no `vendor_boot` partition — and its
+vmlinux has no `task_struct_vendor_size_setup`. There is no
+`android_arch_task_struct_size` to find and `task_alloc_bytes` is the BTF
+`sizeof(task_struct)` `0x12c0`. That is not the silent-zero trap in §5: the trap
+is a kernel that *has* the hook and an unread parameter. Distinguish them by
+looking for the symbol, not by the fact that the key is missing.
 
 ### Sanity cross-checks
 
