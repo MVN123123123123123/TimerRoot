@@ -145,43 +145,6 @@ jobs:
           mkdir -p app/src/main/assets
           cp timer app/src/main/assets/timer
 
-      # Failure telemetry is optional at build time. When the repository has a
-      # TELEMETRY_URL variable (the deployed Worker's origin), it is compiled
-      # into FailureReporter.ENDPOINT; without it the app builds the
-      # "not configured" variant, which sends nothing and says so in Settings.
-      # The greps make a rename of the constant a build failure instead of an
-      # APK that silently reports nowhere.
-      - name: Point failure reporting at the Worker
-        shell: bash
-        env:
-          TELEMETRY_URL: ${{ vars.TELEMETRY_URL }}
-        run: |
-          set -euo pipefail
-          f=app/src/main/java/com/kpgc/timerroot/FailureReporter.java
-          if [ -z "${TELEMETRY_URL:-}" ]; then
-            echo "TELEMETRY_URL is not set; building without failure reporting"
-            grep -q 'static final String ENDPOINT = "";' "$f"
-            exit 0
-          fi
-          echo "using the configured telemetry endpoint"
-          case "$TELEMETRY_URL" in
-            https://*) ;;
-            *) echo "TELEMETRY_URL must be an https origin" >&2; exit 1 ;;
-          esac
-          # No trailing slash: the client appends /v1/report itself.
-          url="${TELEMETRY_URL%/}"
-          python3 - "$f" "$url" <<'PY'
-          import sys
-          path, url = sys.argv[1], sys.argv[2]
-          old = 'static final String ENDPOINT = "";'
-          new = 'static final String ENDPOINT = "%s";' % url
-          src = open(path, encoding="utf-8").read()
-          if src.count(old) != 1:
-              raise SystemExit("ENDPOINT declaration not found exactly once")
-          open(path, "w", encoding="utf-8").write(src.replace(old, new))
-          PY
-          grep -q "static final String ENDPOINT = \"$url\";" "$f"
-
       - name: Build app
         shell: bash
         run: |

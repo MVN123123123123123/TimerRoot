@@ -737,7 +737,9 @@ wrong banner refused.
 The app-side profile rules (release matching, the dirty identity gate, the
 pinned-profile mismatch report and the `# Device:` label reader) have their
 own off-device test, which also re-validates every shipped profile against the
-loader's required fields:
+loader's required fields. The same script compiles `RunDiagnostics` and
+`LogBundle` against Android stubs and checks the failure thresholds that arm
+the log-bundle prompt, the scrubber, and what actually lands in the zip:
 
 ```sh
 tools/selftest/run.sh
@@ -1017,8 +1019,9 @@ with the built one before touching the profile. Stable builds also keep the
 ten newest distinct replaced binaries in `/data/local/tmp/timer-backups`;
 **Settings -> Binary backups -> Restore** switches back to one without a PC,
 and a restore saves the current binary first. The app also writes a shell-uid
-device spec to `/data/local/tmp/timer-debug.log` before each run; attach it
-with `timer_last.log` when reporting a failure.
+device spec to `/data/local/tmp/timer-debug.log` before each run; **Settings ->
+Export logs** packs it with `timer_last.log` and the rest into one zip for a
+GitHub issue.
 
 Then, on the device:
 
@@ -1089,11 +1092,11 @@ use the throwaway shim described in Step 5.
     the endgame to the wrong kernel address. Port the image instead.
 14. **Keep the diagnostic wording, or update the classifier with it.** The app
     reads a failed run by matching literal `logf()` strings from the table in
-    [SKILL.md §11](../SKILL.md#11-diagnostics); renaming a line there turns
-    every report of that failure into `unknown_failure`. A port that adds a new
-    failure mode adds a signature too, with the certainty the table implies: a
-    wrong constant is `DETERMINISTIC`, a failed write `STRONG`, a lost race
-    `RACY`.
+    [SKILL.md §11](../SKILL.md#11-diagnostics); renaming a line there turns the
+    diagnosis of that failure into `unknown_failure`, and the run no longer
+    arms the log-bundle prompt on its own. A port that adds a new failure mode
+    adds a signature too, with the certainty the table implies: a wrong
+    constant is `DETERMINISTIC`, a failed write `STRONG`, a lost race `RACY`.
 15. **Use `--force` to see a run past the profile gates, never to make one
     pass.** With it on, a release or page-size mismatch, a Samsung profile's
     missing `defex_creds_hash` or wrong manager are logged as `[force] ...` and
@@ -1103,17 +1106,19 @@ use the throwaway shim described in Step 5.
     inconsistent with itself. A forced run that then fails on
     `no call_site has low21` is the normal outcome — the offsets belong to
     another kernel, `base calibration failed` follows, and the log names which
-    gates were skipped. Enable it in Settings under Kernel profile; it is
-    reported as the `profile_forced` signature so a forced test never
-    masquerades as a genuine mismatch.
+    gates were skipped. Enable it in Settings under Kernel profile; the run is
+    classified as `profile_forced`, so a forced test never masquerades as a
+    genuine mismatch.
 16. **Never `logf()` a value that identifies the person holding the phone.** A
-    failed run is uploaded whole — up to 20,000 characters of console text,
-    kept per signature — so the log is no longer a private aid. Addresses, uids,
-    errnos, slab geometry and `call_site` values are exactly what a report is
-    for and are fine. A serial, an IMEI/MEID, a MAC, `androidboot.serialno=`, a
-    `ro.build.fingerprint`, a path under `/data/data`, or anything a user typed
-    is not: `FailureReporter.Scrubber` catches the shapes it recognises, which
-    is a backstop, and the fix is to not print the value in the first place.
+    failed run ends up in the log bundle — `timer.log`, `timer_last.log`,
+    `timer-shell.log`, the device probe, `soft_restart.log`, `ksu_enforce.log`,
+    the auto-root history and `logcat`, zipped and attached by the user to a
+    **public** GitHub issue. Addresses, uids, errnos, slab geometry, `call_site`
+    values and the probe's own `getprop`/`uname` dump are exactly what a report
+    is for and are fine. A serial, an IMEI/MEID, a MAC, `androidboot.serialno=`,
+    a path under `/data/data`, or anything a user typed is not:
+    `RunDiagnostics.Scrubber` catches the shapes it recognises, which is a
+    backstop, and the fix is to not print the value in the first place.
 
 If something goes wrong, [SKILL.md §11](../SKILL.md#11-diagnostics) maps the
 log lines (`victim not captured`, `bad base`, `fake cred spills`, …) to their

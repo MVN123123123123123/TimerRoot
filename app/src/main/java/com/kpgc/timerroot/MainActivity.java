@@ -163,10 +163,11 @@ public class MainActivity extends Activity {
     private MaterialSwitch bootToggle;
     private MaterialSwitch softToggle;
     private MaterialSwitch updateToggle;
-    private MaterialSwitch telemetryToggle;
     private MaterialSwitch permissiveToggle;
     private MaterialSwitch forceProfileToggle;
     private TextView updateStatus;
+    /** Failed-run count and last diagnosis, shown above the export button. */
+    private TextView logRunStatus;
     private TextView profileSelection;
     private volatile KernelProfiles.Catalog profileCatalog;
     /** Open picker overlay; GONE unless the profile picker is on screen. */
@@ -314,7 +315,7 @@ public class MainActivity extends Activity {
         showTab(0);
         refreshDetails();
         addLog("TimerRoot ready");
-        maybeShowTelemetryNotice();
+        maybeOfferLogBundle();
         updateAutoRootUi();
         updateUpdateUi();
         maybeAutoCheckUpdates();
@@ -618,8 +619,8 @@ public class MainActivity extends Activity {
         body.addView(hintCard("With this on, the exploit logs a profile"
                 + " mismatch and then runs anyway, instead of refusing the"
                 + " profile. It is what you want when trying a build on a"
-                + " device nobody has ported yet, or when testing the"
-                + " failure reporting with a deliberately wrong profile.\n\n"
+                + " device nobody has ported yet, or when reproducing a"
+                + " failure with a deliberately wrong profile.\n\n"
                 + "What it cannot skip: a profile missing a required field,"
                 + " a slab size that is not page_size << slab_order, or a"
                 + " timer site that does not fit the 21-bit filter. Those"
@@ -706,41 +707,29 @@ public class MainActivity extends Activity {
         body.addView(hintCard("A soft restart keeps the kernel and root alive while "
                 + "reloading modules and Zygisk. It closes every app and takes about a minute."));
 
-        addSection(body, "Failure reporting");
-        LinearLayout telemetryCard = card();
-        if (!FailureReporter.configured()) {
-            /*
-             * A build whose constant is empty has no backend to talk to. The
-             * row says so and the switch is disabled: an "on" switch that sends
-             * nothing reads as a broken feature, not an absent one. The
-             * listener is a no-op on purpose - routing it through
-             * applyTelemetry(false) would write opt_out = true, and a user who
-             * tapped a disabled-looking switch would stay opted out of the
-             * build that does ship a Worker.
-             */
-            telemetryToggle = addToggleRow(telemetryCard, "Send failure reports",
-                    "Not available in this build - no reporting service is"
-                            + " configured",
-                    (b, on) -> toast("This build has no reporting service;"
-                            + " nothing was changed"));
-            telemetryToggle.setEnabled(false);
-        } else {
-            telemetryToggle = addToggleRow(telemetryCard, "Send failure reports",
-                    "One report per distinct failure, filtered on this device",
-                    (b, on) -> applyTelemetry(on));
-        }
-        body.addView(telemetryCard);
-        body.addView(spacer(12));
-        body.addView(hintCard("A failed run is classified on the phone before"
-                + " anything is sent. A structural mismatch (wrong profile, wrong"
-                + " timer site, a slab size the kernel does not have) is reported"
-                + " once; a race the exploit already retries is held back and only"
-                + " reported if it keeps happening. The same failure is never"
-                + " reported twice from one version of the app.\n\n"
-                + "Sent: failure type, kernel release, page size, profile name,"
-                + " exploit binary hash and the exploit's diagnostic lines. Not"
-                + " sent: account, serial, IMEI, Android ID. Full details in the"
-                + " first-run notice."));
+        addSection(body, "Logs");
+        LinearLayout logsCard = paddedCard();
+        logsCard.addView(bodyText("TimerRoot keeps every log it writes on the"
+                + " phone. \"Export logs\" packs them into one zip to attach to a"
+                + " GitHub issue, which is how a broken kernel profile or a failed"
+                + " boot gets looked at."));
+        logsCard.addView(spacer(14));
+        logsCard.addView(bodyText("Serials, IMEIs, MAC addresses and 15-digit"
+                + " numbers are redacted on the way in. Nothing is uploaded: the"
+                + " zip is written to Downloads, and Share hands it to another"
+                + " app when Downloads is not writable."));
+        body.addView(logsCard);
+        body.addView(spacer(10));
+        logRunStatus = bodyText("-");
+        LinearLayout logRunCard = paddedCard();
+        logRunCard.addView(logRunStatus);
+        body.addView(logRunCard);
+        body.addView(spacer(10));
+        body.addView(secondaryButton("Export logs", v -> exportLogs()));
+        body.addView(spacer(10));
+        body.addView(bodyText("The prompt for this appears on its own after a"
+                + " structural failure, or after more than "
+                + RunDiagnostics.FAILED_RUN_PROMPT_AFTER + " failed runs in a row."));
 
         addSection(body, "Updates");
         LinearLayout updateCard = card();
@@ -1912,6 +1901,10 @@ public class MainActivity extends Activity {
         updateUpdateUi();
         maybeAutoCheckUpdates();
         refreshDetails();
+        // A boot failure is recorded with no UI to show it on, so the prompt it
+        // arms is picked up here as well as at launch. A no-op unless a run
+        // since the last time actually armed one.
+        maybeOfferLogBundle();
     }
 
     /**
@@ -2454,42 +2447,38 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * One notice, on the first launch that can show it, then never again.
+     * Offers the log bundle when the last runs add up to a real problem.
      *
-     * It is a notice and not a consent dialog on purpose: the app cannot work
-     * without knowing which kernels break, and asking at the worst moment -
-     * right before a root attempt - would push people into declining. The
-     * wording says what leaves, says what does not, and points at the switch.
-     * Reporting is on unless it is turned off, and the switch is in Settings.
+     * Nothing about this is a consent flow: there is no upload to consent to.
+     * A failure the device cannot name on its own - a structural gate, or a
+     * phone that has failed more than {@link RunDiagnostics#FAILED_RUN_PROMPT_AFTER}
+     * times without reaching root - is exactly the case where a maintainer
+     * needs the logs and the user has no way to know which files matter. So the
+     * app says which files, packs them, and points at the issue tracker.
+     *
+     * Once per app version: a phone that will never work should be told once,
+     * and a new build is a new question because the fix may be in it.
      */
-    private void maybeShowTelemetryNotice() {
-        /*
-         * Upload anything the boot path queued. Cheap when the queue is empty,
-         * and rate-limited inside drain(), so calling it on every launch is
-         * safe. Done before the notice so a report queued at first boot still
-         * goes out even if the user then turns reporting off.
-         */
-        FailureReporter.drain(this);
-        if (FailureReporter.noticeShown(this) || !FailureReporter.isEnabled(this)) {
+    private void maybeOfferLogBundle() {
+        String reason = RunDiagnostics.pendingPrompt(this);
+        if (reason == null) {
             return;
         }
-        FailureReporter.markNoticeShown(this);
+        RunDiagnostics.markPromptShown(this);
+        String opening = Character.toUpperCase(reason.charAt(0)) + reason.substring(1);
         new MaterialAlertDialogBuilder(this)
-                .setTitle(FailureReporter.NOTICE_TITLE)
-                .setMessage("When the exploit fails, TimerRoot sends one report so "
-                        + "broken kernel profiles get fixed without waiting for"
-                        + " someone to post a log.\n\n"
-                        + "Sent: the failure type, your kernel release, page size,"
-                        + " the profile used, a hash identifying the exploit binary,"
-                        + " and the diagnostic lines the exploit printed.\n\n"
-                        + "Not sent: any account, your phone's serial, IMEI or"
-                        + " Android ID. The device field is a random value made on"
-                        + " this phone.\n\n"
-                        + "Unlucky runs are filtered on the device, so repeated"
-                        + " retries do not each cost a report. You can turn this"
-                        + " off in Settings at any time.")
-                .setPositiveButton("Got it", null)
-                .setNeutralButton("Settings", (d, w) -> showTab(2))
+                .setTitle("Export the logs for a bug report?")
+                .setMessage(opening + ".\n\n"
+                        + "Export packs every log this app keeps - the exploit's"
+                        + " output, the device probe, the boot history and this"
+                        + " session - into one zip in Downloads/TimerRoot.\n\n"
+                        + "Then attach the zip to a new issue at "
+                        + "github.com/" + UpdateChecker.REPO + "/issues so the"
+                        + " profile can be fixed. Serials, IMEIs, MAC addresses"
+                        + " and 15-digit numbers are redacted.\n\n"
+                        + "Nothing is uploaded by the app itself.")
+                .setPositiveButton("Export logs", (d, w) -> exportLogs())
+                .setNegativeButton("Not now", null)
                 .show();
     }
 
@@ -2630,26 +2619,24 @@ public class MainActivity extends Activity {
                         || out.contains("root shell already open");
                 addLog(out);
                 /*
-                 * Classify before the UI reacts. This is what decides whether
-                 * the run is worth a telemetry row: a lost race is retried by
-                 * the exploit itself and reported only if it keeps happening,
-                 * while a structural gate is evidence on its own.
+                 * Classify before the UI reacts. Nothing is sent: the verdict
+                 * decides whether this run is a real failure (a structural gate
+                 * or a cascade) or just a lost race the exploit itself retries,
+                 * which is what tells the app when to offer the user a log
+                 * bundle for the issue tracker.
                  */
-                FailureClassifier.Verdict verdict = FailureReporter.offer(
+                FailureClassifier.Verdict verdict = RunDiagnostics.offer(
                         this, out, rootOpen, "shell", resolveConfLabel(),
                         resolveBinarySha());
                 if (!verdict.ok) {
                     addLog("diagnosis: " + verdict.why
-                            + (verdict.real ? " (reported)" : " (not reported yet)"));
+                            + (verdict.real ? " (offer the log bundle)"
+                            : " (needs more evidence)"));
                 }
-                /*
-                 * offer() only queues. The auto-root path drains after it, but a
-                 * manual run that failed leaves nothing else to trigger an
-                 * upload - and a failure is exactly the run worth sending. The
-                 * drain is rate-limited and runs on its own thread, so calling
-                 * it on the success path too costs nothing.
-                 */
-                FailureReporter.drain(this);
+                ui.post(() -> {
+                    updateLogRunStatus();
+                    maybeOfferLogBundle();
+                });
                 ui.post(this::applyDetails);
                 if (rootOpen && samsung) {
                     /*
@@ -2900,9 +2887,7 @@ public class MainActivity extends Activity {
         if (forceProfileToggle != null) {
             setToggleState(forceProfileToggle, AutoRoot.forceProfileEnabled(this));
         }
-        if (telemetryToggle != null) {
-            setToggleState(telemetryToggle, FailureReporter.isEnabled(this));
-        }
+        updateLogRunStatus();
     }
 
     /** Pushes the effective mode to the bound shell service. */
@@ -3935,18 +3920,6 @@ public class MainActivity extends Activity {
         restoreImportedProfile(null);
     }
 
-    private void applyTelemetry(boolean enabled) {
-        FailureReporter.setEnabled(this, enabled);
-        addLog("failure reporting " + (enabled ? "enabled" : "disabled"));
-        if (enabled) {
-            toast("Failure reports will be sent when a run fails");
-        } else {
-            FailureReporter.clearQueue(this);
-            toast("Reporting off - nothing further will be sent");
-        }
-        updateAutoRootUi();
-    }
-
     private void applySoftRestart(boolean enabled) {
         AutoRoot.setSoftRestartEnabled(this, enabled);
         updateAutoRootUi();
@@ -4536,6 +4509,145 @@ public class MainActivity extends Activity {
         String log = AutoRoot.readLog(this);
         addLog(log.isEmpty() ? "auto-root log is empty" : log);
         showTab(1);
+    }
+
+    /**
+     * Writes the log bundle and tells the user what to do with it.
+     *
+     * The run logs live on /data/local/tmp, which only the shell user service
+     * can read, so the service is bound first when it is already reachable. It
+     * is not started here: an "Export logs" tap should not launch Shizuku and
+     * wait for a binder. Without it the bundle still gets written, with the
+     * auto-root history and the session log, which is what a device where
+     * Shizuku itself is the problem can offer.
+     */
+    private void exportLogs() {
+        if (service == null && safePing() && safePermission() == 0) {
+            withService(this::buildAndSaveBundle);
+            return;
+        }
+        buildAndSaveBundle();
+    }
+
+    /**
+     * The zip itself, off the UI thread.
+     *
+     * It reads a few hundred kilobytes of log text over the binder and out of
+     * the app's own storage, which is not work for the main thread.
+     */
+    private void buildAndSaveBundle() {
+        toast("Building the log bundle...");
+        final String session = logText == null ? "" : logText.getText().toString();
+        // Captured here: the bound service can go away mid-export, and reading
+        // the field from the worker would be a race against the binder callback.
+        final IUserService svc = service;
+        new Thread(() -> {
+            String message;
+            try {
+                LogBundle.Saved saved = LogBundle.build(this, svc, session);
+                message = saved.publicLocation()
+                        ? "Saved " + saved.name + " to Downloads/TimerRoot"
+                        + " (" + (saved.bytes / 1024) + " KB). Attach it to a new"
+                        + " issue at github.com/" + UpdateChecker.REPO + "/issues"
+                        : "Saved " + saved.name + " ("
+                        + (saved.bytes / 1024) + " KB) to this app's own files,"
+                        + " because Downloads is not writable on this device."
+                        + " Use Share to attach it to a new issue at"
+                        + " github.com/" + UpdateChecker.REPO + "/issues";
+                final String shown = message;
+                ui.post(() -> {
+                    addLog(shown);
+                    showExportReady(shown, saved);
+                });
+            } catch (Throwable t) {
+                final String failed = "log export failed: " + t;
+                ui.post(() -> {
+                    addLog(failed);
+                    toast(failed);
+                    updateLogRunStatus();
+                });
+            }
+        }, "log-export").start();
+    }
+
+    /**
+     * The follow-up to the export: where the zip went, plus a way into the
+     * issue tracker. Share is always offered, because it is the shortest path
+     * from the zip to whatever the user actually attaches it with - and it is
+     * the only way out when Downloads was not writable.
+     */
+    private void showExportReady(String message, LogBundle.Saved saved) {
+        updateLogRunStatus();
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
+                .setTitle("Log bundle ready")
+                .setMessage(message)
+                .setPositiveButton("Open new issue", (d, w) -> openNewIssue())
+                .setNegativeButton("Close", null);
+        builder.setNeutralButton("Share", (d, w) -> shareBundle(saved));
+        builder.show();
+    }
+
+    private void openNewIssue() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://github.com/" + UpdateChecker.REPO
+                            + "/issues/new")));
+        } catch (Throwable t) {
+            addLog("could not open the issue tracker: " + t);
+            toast("No browser available");
+        }
+    }
+
+    private void shareBundle(LogBundle.Saved saved) {
+        try {
+            /*
+             * A MediaStore row is already readable by whoever the grant names.
+             * The fallback file lives in app storage, which no other app may
+             * open, so it goes out through BundleProvider instead of file://.
+             */
+            Uri stream = saved.uri;
+            if (stream == null && saved.file != null) {
+                stream = new Uri.Builder()
+                        .scheme("content")
+                        .authority(BundleProvider.AUTHORITY)
+                        .appendPath(saved.file.getName())
+                        .build();
+            }
+            if (stream == null) {
+                toast("The bundle is not shareable on this device");
+                return;
+            }
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("application/zip");
+            send.putExtra(Intent.EXTRA_STREAM, stream);
+            send.putExtra(Intent.EXTRA_SUBJECT, "TimerRoot log bundle");
+            send.setClipData(ClipData.newRawUri("bundle", stream));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(send, "Share the log bundle"));
+        } catch (Throwable t) {
+            addLog("could not share the bundle: " + t);
+            toast("No app to share with");
+        }
+    }
+
+    /** The failure count and last diagnosis above the export button. */
+    private void updateLogRunStatus() {
+        if (logRunStatus == null) {
+            return;
+        }
+        int failed = RunDiagnostics.failedRuns(this);
+        String last = RunDiagnostics.lastRun(this);
+        StringBuilder sb = new StringBuilder();
+        if (failed == 0) {
+            sb.append("No failures since the last successful run.");
+        } else {
+            sb.append(failed).append(failed == 1 ? " failed run" : " failed runs")
+                    .append(" since the last successful run.");
+        }
+        if (!last.isEmpty()) {
+            sb.append("\n\nLast: ").append(last);
+        }
+        logRunStatus.setText(sb.toString());
     }
 
     /**

@@ -93,8 +93,8 @@ final class AutoRoot {
     /**
      * Run the exploit with --force: log a profile that does not match this
      * kernel instead of refusing it. Off by default - it exists so a build can
-     * be tried on an unported device and so the failure-reporting path can be
-     * exercised with a deliberately wrong profile.
+     * be tried on an unported device and so the failure path can be exercised
+     * with a deliberately wrong profile.
      */
     static final String KEY_FORCE_PROFILE = "force_profile";
     /** Boot id for which the automatic soft restart was already triggered. */
@@ -795,8 +795,9 @@ final class AutoRoot {
                  * isSamsungMode(); 12 -> 13 added appendDebugLog() so the
                  * auto-root iteration can write into the latest timer debug
                  * log; 13 -> 14 added installForce(), which makes the plain
-                 * install() keep a newer downloaded binary.
+                 * install() keep a newer downloaded binary; 14 -> 15 added
+                 * readLogFile(), which hands the log bundle its files.
                  */
-                .version(14);
+                .version(15);
     }
 }

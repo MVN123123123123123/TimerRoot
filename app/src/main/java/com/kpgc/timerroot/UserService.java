@@ -44,7 +44,8 @@ public class UserService extends IUserService.Stub {
     private static final String TAG = "TimerRootService";
 
     private static final String BIN = "/data/local/tmp/timer";
-    private static final String LOG = "/data/local/tmp/timer.log";
+    /** The exploit's own output; also read by LogBundle for the issue zip. */
+    static final String LOG = "/data/local/tmp/timer.log";
     /**
      * Full stdout/stderr of the foreground `shell` stage. `openRoot()` only
      * returns the text, and the app keeps the last 400 chars of it in the
@@ -53,7 +54,9 @@ public class UserService extends IUserService.Stub {
      * data). This file is world-readable and survives the run.
      */
     static final String SHELL_LOG = "/data/local/tmp/timer-shell.log";
-    private static final String SOFT_RESTART_LOG = "/data/local/tmp/soft_restart.log";
+    static final String SOFT_RESTART_LOG = "/data/local/tmp/soft_restart.log";
+    /** Written by keepPermissive(); one of the files in the issue bundle. */
+    static final String KSU_ENFORCE_LOG = "/data/local/tmp/ksu_enforce.log";
     private static final String CONF_DIR = "/data/local/tmp/timer-conf";
     /** Samsung-only profiles, selected when Samsung mode is enabled. */
     static final String SAMSUNG_CONF_SUBDIR = "samsung";
@@ -1636,6 +1639,57 @@ public class UserService extends IUserService.Stub {
         }
     }
 
+    /**
+     * Reads one of the logs the app puts in the user's issue bundle.
+     *
+     * The path comes over the binder, so it is matched against the published
+     * list rather than opened as given: this process runs as the shell user and
+     * can read plenty the app cannot, and a general reader reachable from an
+     * activity would widen what a compromise of the app process buys.
+     *
+     * The text crosses a binder transaction, so it is bounded to
+     * {@link RunDiagnostics#MAX_TEXT_CHARS} with the same both-ends rule the zip
+     * uses: a probe log is truncated at the top by its next capture and its
+     * iteration lines accumulate at the bottom, so keeping only the head would
+     * lose the part that describes the run that just failed.
+     */
+    @Override
+    public String readLogFile(String path) {
+        boolean allowed = false;
+        for (String candidate : LogBundle.SERVICE_LOGS) {
+            if (candidate.equals(path)) {
+                allowed = true;
+                break;
+            }
+        }
+        if (!allowed) {
+            return "";
+        }
+        File file = new File(path);
+        if (!file.isFile()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        try (java.io.BufferedReader in = new java.io.BufferedReader(
+                new java.io.InputStreamReader(new FileInputStream(file),
+                        java.nio.charset.StandardCharsets.UTF_8))) {
+            char[] buf = new char[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                sb.append(buf, 0, n);
+                // Twice the report cap is enough for boundText to cut a middle
+                // out and still keep meaningful text at both ends.
+                if (sb.length() > RunDiagnostics.MAX_TEXT_CHARS * 2) {
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            return "";
+        }
+        return RunDiagnostics.boundText(sb.toString(),
+                RunDiagnostics.MAX_TEXT_CHARS);
+    }
+
     /** Opens (and truncates) the BFU-readable shell-stage log. */
     private static java.io.OutputStream openShellLog() {
         try {
@@ -1974,7 +2028,7 @@ public class UserService extends IUserService.Stub {
         }
         String state = "unknown";
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(
-                "/data/local/tmp/ksu_enforce.log", false)) {
+                KSU_ENFORCE_LOG, false)) {
             out.write(("start " + System.currentTimeMillis() + "\n").getBytes("UTF-8"));
         } catch (Throwable ignored) {
         }
@@ -2017,7 +2071,7 @@ public class UserService extends IUserService.Stub {
 
     private void diag(String line) {
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(
-                "/data/local/tmp/ksu_enforce.log", true)) {
+                KSU_ENFORCE_LOG, true)) {
             out.write((line + "\n").getBytes("UTF-8"));
         } catch (Throwable ignored) {
         }

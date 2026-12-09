@@ -34,6 +34,12 @@ final class DeviceProbe {
 
     /** World-readable, so adb can read it while the device is still locked. */
     static final String DEBUG_LOG = "/data/local/tmp/timer-debug.log";
+    /**
+     * The binary's own line-by-line, fsynced transcript of the last run. Not
+     * read by the app normally, but it is the copy that survives a panic, so
+     * the issue bundle carries it.
+     */
+    static final String LAST_LOG = "/data/local/tmp/timer_last.log";
     private static final int LOG_LIMIT = 256 * 1024;
     private static final SimpleDateFormat STAMP =
             new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US);

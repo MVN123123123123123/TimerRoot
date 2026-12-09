@@ -346,6 +346,25 @@ See [Profile matching rules](supported-devices.md#profile-matching-rules).
 - **Reboot device** — a real reboot; the clean way to unload KernelSU and clear
   parked processes.
 
+**Logs**
+
+- **Export logs** — packs every log TimerRoot keeps into one zip in
+  `Downloads/TimerRoot`, for attaching to a **new GitHub issue**
+  (`github.com/MVN123123123123123/TimerRoot/issues/new`). The bundle holds the
+  exploit's `timer.log` and `timer_last.log`, `timer-shell.log`, the device
+  probe, `soft_restart.log`, `ksu_enforce.log`, the cross-boot auto-root log,
+  this session's Log tab and recent `logcat`. Serials, IMEIs, MAC addresses,
+  emails and 15-digit numbers are redacted on the way in; read the files
+  yourself before posting them. If `Downloads` cannot be written, the zip is
+  kept in the app's own files and **Share** in the "Log bundle ready" dialog
+  hands it to another app instead.
+- The line above the button says how many runs have failed since the last
+  successful one and what the last failure was.
+- The same bundle is offered automatically, once per app version, after a
+  structural failure (a wrong profile, a mismatched timer site, a slab size
+  the kernel does not have) or after **more than six failed runs in a row**.
+  Nothing is ever uploaded by the app.
+
 **Updates**
 
 - **Check for updates** — check GitHub at most once a day for the app and, on

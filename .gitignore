@@ -10,12 +10,9 @@ local.properties
 # the exploit binary is fetched, not committed
 app/src/main/assets/timer
 
-# python bytecode (tools/telemetry)
+# python bytecode
 __pycache__/
 *.pyc
-
-# wrangler's local build cache and state, one dir per server deploy
-.wrangler/
 
 # ide
 .idea/

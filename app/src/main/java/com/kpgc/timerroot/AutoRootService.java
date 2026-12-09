@@ -389,11 +389,10 @@ public class AutoRootService extends Service {
         AutoRoot.record(this, result);
         int kind = AutoRoot.classify(result);
         /*
-         * Classify the attempt before the process decides whether to stop.
-         * A boot failure is the most valuable report there is: it happens
-         * with no user watching, on a device that will not retry until the
-         * next boot, so a lost race is invisible unless the run is filtered
-         * here first. Reporting never blocks the boot path.
+         * Classify the attempt before the process decides whether to stop. A
+         * boot failure is otherwise invisible: it happens with no user watching,
+         * on a device that will not retry until the next boot, so the count that
+         * arms the log-bundle prompt has to be kept here.
          */
         try {
             /*
@@ -411,16 +410,15 @@ public class AutoRootService extends Service {
              * "root shell ready" prefix that attempt() only produces after its
              * own uid=0 / KernelSU test passed.
              */
-            FailureClassifier.Verdict verdict = FailureReporter.offer(
+            FailureClassifier.Verdict verdict = RunDiagnostics.offer(
                     this, evidence, kind != AutoRoot.RESULT_FAILED,
                     recoverPhase != null ? recoverPhase : "shell",
                     lastConfLabel, lastBinarySha);
             if (!verdict.ok) {
                 log("diagnosis: " + verdict.why);
             }
-            FailureReporter.drain(this);
         } catch (Throwable t) {
-            log("telemetry skipped: " + t);
+            log("diagnosis skipped: " + t);
         }
         log((kind == AutoRoot.RESULT_KSU ? "success: "
                 : kind == AutoRoot.RESULT_SHELL ? "partial (no KernelSU): "

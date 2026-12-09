@@ -1,7 +1,6 @@
 package com.kpgc.timerroot;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -24,10 +23,10 @@ import java.util.Set;
  *    killer saw it. The exploit already retries these, and a single one says
  *    nothing about the build.
  *
- * This class only decides what a single run proved. Cross-device
- * corroboration (which is what promotes a STRONG signature to a real one)
- * happens where the whole population is visible, in tools/telemetry/collect.py.
- * Keeping that split means the thresholds can move without shipping a new APK.
+ * This class only decides what a single run proved. What the app does with
+ * that is {@link RunDiagnostics}: a run it calls real arms the prompt that
+ * offers the user a log bundle, and so does a device that keeps failing
+ * without ever being called real.
  */
 final class FailureClassifier {
 
@@ -39,17 +38,6 @@ final class FailureClassifier {
     static final int DETERMINISTIC = 2;
 
     private static final int MAX_SIGS = 6;
-    private static final int TAIL_LINES = 12;
-    private static final int TAIL_CHARS = 1200;
-    /**
-     * The whole run text a report may carry, matching UserService.MAX_OUTPUT,
-     * which is where the text is already truncated. The tail above is the
-     * readable digest; this is the raw evidence, and it is what a port that
-     * dies somewhere the signature table does not name actually needs. Keep in
-     * step with MAX_OUTPUT: a larger number here would be a cap that can never
-     * be reached.
-     */
-    static final int MAX_FULL_CHARS = 20000;
     /**
      * The exploit's plant loop bound in p7a/timer_p7a.c ("for a < 6"). Losing
      * every one of them is the retry budget exhausted, which is evidence,
@@ -66,8 +54,6 @@ final class FailureClassifier {
     static final class Verdict {
         /** The run reached its goal. No failure signatures at all. */
         final boolean ok;
-        /** Matched signature ids, highest certainty first. */
-        final List<String> sigs;
         /** The signature a human should read first, or "ok". */
         final String primary;
         /** Certainty of {@link #primary}, 0..2. */
@@ -76,29 +62,17 @@ final class FailureClassifier {
         final boolean real;
         /** Highest plant attempt number the log mentions, 0 when none ran. */
         final int attempts;
-        /** One line explaining the verdict, for the queue and the collector. */
+        /** One line explaining the verdict, for the log and the manifest. */
         final String why;
-        /** The diagnostic lines worth keeping, addresses intact. */
-        final String tail;
-        /**
-         * The run's console text, bounded by {@link #MAX_FULL_CHARS}, or "" on
-         * a clean run. {@link #tail} is the digest a human reads first; this is
-         * the evidence behind it, and it is what lets a new signature be
-         * written from a report instead of from a reproduction.
-         */
-        final String full;
 
-        Verdict(boolean ok, List<String> sigs, String primary, int certainty,
-                boolean real, int attempts, String why, String tail, String full) {
+        Verdict(boolean ok, String primary, int certainty, boolean real,
+                int attempts, String why) {
             this.ok = ok;
-            this.sigs = sigs;
             this.primary = primary;
             this.certainty = certainty;
             this.real = real;
             this.attempts = attempts;
             this.why = why;
-            this.tail = tail;
-            this.full = full;
         }
 
         String certaintyName() {
@@ -272,23 +246,22 @@ final class FailureClassifier {
         int attempts = attempts(body);
 
         if (ok) {
-            return new Verdict(true, new ArrayList<String>(), "ok", RACY, false,
-                    attempts, "run reached its goal", tail(body, null), "");
+            return new Verdict(true, "ok", RACY, false, attempts,
+                    "run reached its goal");
         }
 
         /*
          * Under --force the binary prefixes every gate it deliberately skipped
          * with "[force] ". Those lines contain the plain refusal wording too,
          * so without this the tested run would be reported as a hard profile
-         * mismatch - a real failure the operator already knows about, and one
-         * the population would promote. A forced run is a test, so it gets its
-         * own signature and the skipped gates are kept as the detail.
+         * mismatch - a real failure the operator already knows about. A forced
+         * run is a test, so it gets its own signature and the skipped gates are
+         * kept as the detail.
          *
-         * real = true because the gate that was skipped is itself the fact
-         * being reported: the profile did not match, by definition, or nothing
-         * would have been skipped. The downstream question is not this device's
-         * anyway - one report is enough for it to be worth comparing against
-         * other devices on the same profile.
+         * real = true because the gate that was skipped is itself the fact:
+         * the profile did not match, by definition, or nothing would have been
+         * skipped. That is enough to offer the bundle on its own - the user who
+         * forced a profile is the one who wants the result in an issue.
          */
         List<String> forced = forceLines(body);
         if (!forced.isEmpty()) {
@@ -299,11 +272,8 @@ final class FailureClassifier {
                 }
                 why.append(line);
             }
-            return new Verdict(false,
-                    new ArrayList<String>(Arrays.asList("profile_forced")),
-                    "profile_forced", DETERMINISTIC, true, attempts,
-                    "profile gates skipped by force mode", why.toString(),
-                    full(body));
+            return new Verdict(false, "profile_forced", DETERMINISTIC, true,
+                    attempts, why.toString());
         }
 
         List<String> matched = new ArrayList<>();
@@ -354,7 +324,7 @@ final class FailureClassifier {
          * What a single run can prove. A structural gate is proof on its own;
          * a cascade (two or more distinct non-racy signatures in one run) is
          * too, because nothing lucky produces both. Anything else waits for
-         * the collector to see it again on another boot or another device.
+         * a second boot to see it again before the prompt is offered.
          */
         int strongSigs = 0;
         for (String id : matched) {
@@ -388,14 +358,13 @@ final class FailureClassifier {
         } else {
             real = false;
             why = "single " + primary + " after " + attempts
-                    + " plant attempt(s); needs a second boot to confirm";
+                    + " plant attempt(s); not proof of anything on its own";
         }
         /* The placeholder only survives a run that matched nothing at all. */
         if (primary == null) {
             primary = "unknown_failure";
         }
-        return new Verdict(false, matched, primary, certainty, real, attempts,
-                why, tail(body, matched), full(body));
+        return new Verdict(false, primary, certainty, real, attempts, why);
     }
 
     private static int certaintyOf(String id) {
@@ -461,39 +430,9 @@ final class FailureClassifier {
     }
 
     /**
-     * The run text as evidence, bounded to {@link #MAX_FULL_CHARS}.
-     *
-     * When it has to cut, it keeps both ends: the banner at the top carries the
-     * device, kernel and resolved profile, and the failure is at the bottom, so
-     * keeping only the tail would throw away the half that says which machine
-     * the failure belongs to. The omitted middle is counted, not silent, so a
-     * reader can tell a short run from a truncated one.
-     */
-    private static String full(String body) {
-        String text = body == null ? "" : body;
-        if (text.length() <= MAX_FULL_CHARS) {
-            return text;
-        }
-        int head = MAX_FULL_CHARS * 2 / 5;
-        int tailAt = text.length() - (MAX_FULL_CHARS - head);
-        // End both halves on a line boundary so no line arrives half-written.
-        int headEnd = text.lastIndexOf('\n', head);
-        if (headEnd <= 0) {
-            headEnd = head;
-        }
-        int tailStart = text.indexOf('\n', tailAt);
-        if (tailStart < 0) {
-            tailStart = tailAt;
-        }
-        String omitted = "\n... " + (tailStart - headEnd) + " characters omitted"
-                + " ...\n";
-        return text.substring(0, headEnd) + omitted + text.substring(tailStart + 1);
-    }
-
-    /**
      * The "[force] ..." lines from a run, or an empty list when the run was not
-     * forced. Bounded like the tail so a forced run cannot inflate a report:
-     * the binary emits one line per skipped gate and there are only a handful.
+     * forced. Bounded so a corrupted log cannot inflate the verdict: the binary
+     * emits one line per skipped gate and there are only a handful.
      */
     private static List<String> forceLines(String body) {
         List<String> out = new ArrayList<>();
@@ -508,54 +447,5 @@ final class FailureClassifier {
             out.add(t);
         }
         return out;
-    }
-
-    /**
-     * The lines worth keeping: everything carrying a matched signature, then
-     * the closing lines. Addresses stay in, because a slide or a call_site is
-     * the whole diagnosis; nothing identity-bearing is in this text.
-     */
-    private static String tail(String body, List<String> sigs) {
-        String[] lines = body.split("\n");
-        LinkedHashSet<String> pick = new LinkedHashSet<>();
-        if (sigs != null) {
-            for (String line : lines) {
-                String t = line.trim();
-                if (t.isEmpty()) {
-                    continue;
-                }
-                for (String id : sigs) {
-                    Sig sig = null;
-                    for (Sig s : SIGS) {
-                        if (s.id.equals(id)) {
-                            sig = s;
-                            break;
-                        }
-                    }
-                    if (sig != null && hits(t, sig)) {
-                        pick.add(t);
-                        break;
-                    }
-                }
-            }
-        }
-        int from = Math.max(0, lines.length - TAIL_LINES);
-        for (int i = from; i < lines.length; i++) {
-            String t = lines[i].trim();
-            if (!t.isEmpty()) {
-                pick.add(t);
-            }
-        }
-        StringBuilder sb = new StringBuilder();
-        for (String line : pick) {
-            if (sb.length() + line.length() + 1 > TAIL_CHARS) {
-                break;
-            }
-            sb.append(line).append('\n');
-        }
-        if (sb.length() > TAIL_CHARS) {
-            return sb.substring(sb.length() - TAIL_CHARS);
-        }
-        return sb.toString().trim();
     }
 }

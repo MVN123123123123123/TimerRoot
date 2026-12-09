@@ -112,4 +112,11 @@ interface IUserService {
      * cannot read it as a mode name.
      */
     void setForceProfile(boolean enabled) = 30;
+    /**
+     * Reads one log file for the log bundle the user attaches to a GitHub
+     * issue. Only the paths in LogBundle.SERVICE_LOGS are served; anything
+     * else comes back as an empty string, so this cannot be turned into a
+     * general file reader from the app side.
+     */
+    String readLogFile(String path) = 31;
 }

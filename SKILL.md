@@ -570,10 +570,11 @@ instead. Known `1` on 5.15 and 6.1; for 6.6+ let the QEMU run tell you — if
 
 Then run `validate_conf.py` — it re-derives every constant from the factory
 vmlinux + BTF and diffs against the conf — and `tools/selftest/run.sh`, which
-checks the app's selection rules and re-validates every shipped profile
-against the loader's required fields. **Gate: 0 errors, `--selfcheck`
-0 failures, `target` prints the profile, and a deliberately wrong banner is
-refused before any kernel access.**
+checks the app's selection rules, re-validates every shipped profile against
+the loader's required fields, and drives `RunDiagnostics`/`LogBundle` against
+host stubs: prompt thresholds, the scrubber, and the zip contents. **Gate:
+0 errors, `--selfcheck` 0 failures, `target` prints the profile, and a
+deliberately wrong banner is refused before any kernel access.**
 
 ---
 
@@ -745,7 +746,8 @@ Binary backups -> Restore** rolls back to one and snapshots the current binary
 first. The stable update check only reminds about a newer published binary
 and never installs it; beta builds skip that check. The app also writes a
 shell-uid device spec to `/data/local/tmp/timer-debug.log` before each run
-(see `DeviceProbe.java`); attach it with `timer_last.log` for a failed port.
+(see `DeviceProbe.java`); **Settings -> Export logs** packs it with
+`timer_last.log` and the rest of the run into one zip for a GitHub issue.
 
 - **F10/F11** re-run `leak`/verify on the device, then **F11** `timer shell`
   → root shell. From `adb shell` (uid 2000) the verify child reports
@@ -1010,13 +1012,13 @@ of record.
 14. **Keep diagnostic wording stable, or update `FailureClassifier` with it.**
     The app classifies a failed run by matching the literal strings in the
     table in §11, so renaming one of those `logf()` lines silently downgrades
-    every report for that failure to `unknown_failure`. A new failure mode
-    gets a signature too, with the certainty its cause implies: a wrong
-    constant is `DETERMINISTIC`, a failed write is `STRONG`, and a lost race
-    is `RACY`.
+    the diagnosis for that failure to `unknown_failure`, and with it the
+    prompt that offers the log bundle. A new failure mode gets a signature
+    too, with the certainty its cause implies: a wrong constant is
+    `DETERMINISTIC`, a failed write is `STRONG`, and a lost race is `RACY`.
 15. **`--force` logs the profile gates and keeps going; it never makes a bad
     profile work.** Use it to try a build on an unported kernel or to exercise
-    the reporting path with a deliberately wrong profile. It relaxes the
+    the failure path with a deliberately wrong profile. It relaxes the
     identity checks — `release`, `release_prefix`, `page_size`, a Samsung
     profile's `defex_creds_hash` and manager package — and logs each one as
     `[force] ... so the run is readable as "ran anyway, this far off"`. It does
@@ -1025,19 +1027,27 @@ of record.
     or a self-inconsistent `timer_site`. Expect a forced run with another
     kernel's offsets to reach `no call_site has low21` and then
     `base calibration failed`; that is the profile being wrong, not a bug in
-    the flag. The app exposes it in Settings → Kernel profile and reports such a
-    run as `profile_forced`, so a test is never counted as a real mismatch.
-16. **A failed run is uploaded whole, so `logf()` must not print anything that
-    identifies the person holding the phone.** The app sends the run's console
-    text — bounded to `UserService.MAX_OUTPUT` (20,000 chars, both ends kept
-    when it cuts) — and the Worker keeps it per signature, up to three runs.
-    So the log is not a private debugging aid any more. Addresses, uids,
-    errnos, slab geometry and `call_site` values are fine and wanted; a serial,
-    an IMEI, a MAC, an `androidboot.serialno=`, a path under `/data/data`, or a
-    user's own directory is not. `FailureReporter.Scrubber` strips the shapes
-    it can recognise, which is a backstop, not a licence: the first fix is to
-    not print the value. `--force` runs are sent too, which is intended — the
-    whole point is reading what a wrong profile did far from the phone.
+    the flag. The app exposes it in Settings → Kernel profile and classifies
+    such a run as `profile_forced`, so a test is never counted as a real
+    mismatch.
+16. **A log bundle is a public GitHub attachment, so `logf()` must not print
+    anything that identifies the person holding the phone.** When a run fails
+    structurally, or a device fails more than six runs without reaching root,
+    the app offers to pack every log it keeps — the exploit's `timer.log`,
+    `timer_last.log`, `timer-shell.log`, the device probe, `soft_restart.log`,
+    `ksu_enforce.log`, the auto-root history, the session log and `logcat` —
+    into one zip under `Downloads/TimerRoot`. Nothing is uploaded by the app;
+    the user attaches the zip to a new issue themselves. Each file is bounded
+    to `RunDiagnostics.MAX_TEXT_CHARS` (120,000 chars, both ends kept when it
+    cuts). Addresses, uids, errnos, slab geometry, `call_site` values and the
+    full device probe are wanted here — the probe is the reason a port can be
+    diagnosed without the phone. A serial, an IMEI, a MAC, an
+    `androidboot.serialno=`, a path under `/data/data`, or a user's own
+    directory is not. `RunDiagnostics.Scrubber` strips the shapes it can
+    recognise, which is a backstop, not a licence: the first fix is to not
+    print the value. `--force` runs are classified as `profile_forced` and kept
+    out of both the failure count and the prompt: a forced run on the wrong
+    profile is a test, and its mismatch is the expected result.
 
 ---
 
