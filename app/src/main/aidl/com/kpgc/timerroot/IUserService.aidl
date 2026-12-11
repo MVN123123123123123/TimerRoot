@@ -119,4 +119,14 @@ interface IUserService {
      * general file reader from the app side.
      */
     String readLogFile(String path) = 31;
+    /**
+     * True while the detached `timer fake` stage started by the last
+     * {@link #runDetached(String)} is still alive. That stage parks on every
+     * path that reaches the plant, so a false answer means it refused the
+     * profile (or otherwise aborted) before planting anything. The caller can
+     * then stop waiting and report why instead of sitting out the KernelSU
+     * budget. Returns true when no pid was recorded, because "unknown" must
+     * not be mistaken for "dead".
+     */
+    boolean stageRunning() = 32;
 }

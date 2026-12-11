@@ -1,6 +1,7 @@
 package com.kpgc.timerroot;
 
 import android.os.Build;
+import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.text.TextUtils;
@@ -54,6 +55,13 @@ public class UserService extends IUserService.Stub {
      * data). This file is world-readable and survives the run.
      */
     static final String SHELL_LOG = "/data/local/tmp/timer-shell.log";
+    /**
+     * Pid of the detached `timer fake` stage, written by the inner shell
+     * right before it execs the binary. Kept outside the log so the app can
+     * tell "still racing" from "refused the profile and exited": the stage
+     * parks on every path that reaches the plant, so an exit is an abort.
+     */
+    private static final String STAGE_PID = "/data/local/tmp/timer-stage.pid";
     static final String SOFT_RESTART_LOG = "/data/local/tmp/soft_restart.log";
     /** Written by keepPermissive(); one of the files in the issue bundle. */
     static final String KSU_ENFORCE_LOG = "/data/local/tmp/ksu_enforce.log";
@@ -1620,13 +1628,63 @@ public class UserService extends IUserService.Stub {
         }
         String conf = check.args;
         try {
-            String cmd = "cd /data/local/tmp && setsid " + BIN + " " + conf
-                    + " " + args + " >" + LOG + " 2>&1 </dev/null &";
+            /*
+             * The inner shell records its pid and then execs the binary, so
+             * the pid file names the stage itself rather than the shell that
+             * launched it (setsid may or may not fork). stageRunning() uses it
+             * to tell a refused profile, which exits at once, from a plant
+             * that is still racing.
+             */
+            String cmd = "cd /data/local/tmp && rm -f " + STAGE_PID
+                    + " && setsid /system/bin/sh -c 'echo $$ > " + STAGE_PID
+                    + "; exec \"$0\" \"$@\"' " + BIN + " " + conf + " " + args
+                    + " >" + LOG + " 2>&1 </dev/null &";
             Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", cmd});
             Thread.sleep(2000);
             return readLog();
         } catch (Throwable t) {
             return "start failed: " + t;
+        }
+    }
+
+    /**
+     * True while the detached stage is alive.
+     *
+     * `timer fake` parks on every path that reaches the plant, including a
+     * successful late-load, so the process disappearing means it refused the
+     * profile or hit a startup gate and exited. The supervisors use this to
+     * stop a run that has nothing left to wait for; treating that as a slow
+     * plant made a wrong-profile test look like a KernelSU failure after the
+     * full budget.
+     *
+     * A missing or unreadable pid file answers true: "unknown" must not be
+     * read as "dead", or a resume after the app process was killed would
+     * abandon a plant that is still racing.
+     */
+    @Override
+    public boolean stageRunning() {
+        int pid;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(STAGE_PID)))) {
+            String line = r.readLine();
+            if (line == null) {
+                return true;
+            }
+            pid = Integer.parseInt(line.trim());
+        } catch (Throwable t) {
+            return true;
+        }
+        if (pid <= 0) {
+            return true;
+        }
+        try {
+            Os.kill(pid, 0);
+            return true;
+        } catch (ErrnoException e) {
+            /* EPERM still means the pid exists; anything else means it is gone. */
+            return e.errno == OsConstants.EPERM;
+        } catch (Throwable t) {
+            return true;
         }
     }
 

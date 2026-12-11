@@ -421,6 +421,45 @@ Log the hashes, symbol count and the three slabinfo lines.
   `mostRecentUpdateData`: it is the vendor CDN object with the signature
   already attached, so the normal `Ota` range read works.
   `ota.oxygen_updater()` / `fetch_boot.OXYGEN` do this.
+- **vivo / iQOO** — `timerroot-port/fetch_boot.py` (`vivo_*`); the same
+  `jvq_param` AES-CBC envelope is in `ota.py`. The service is
+  `sysupgrade.vivo.com.cn/vgc/v2/getVgcAndPatch.do`, China only, so these are
+  CN builds. The package lands on `sysuptxdl.vivo.com.cn/upgrade/oem/files/`
+  and its `payload.bin` is range-readable like any other, though vivo often
+  ships it as a plain `boot.img` in the zip instead.
+
+  Three things make this service awkward:
+
+  * **The check needs an exact current-version string.** `swVer` is not a
+    pattern and not a floor: any string the model never shipped answers
+    `{"message":"无更新","retcode":210}` and the same for a *newer* string, so
+    there is no asking "what is the newest". A string from a sibling model is
+    rejected too — seeds are per-model history. `public_model` (`V2415A`) is
+    **not** validated at all, so only the PD code and the seed matter.
+  * **One valid seed is enough.** From any shipped version the check answers
+    the *next* full package, so walking forward a handful of hops reaches the
+    newest (`PD2408` from `15.0.14.2.W10`: → `15.0.26.6` → `16.1.19.14`).
+    Version strings are `<android>.<branch>.<build>.<patch>.W10`, and both
+    three- and four-part forms occur (`16.1.13.1.W10`, `17.2.13.20.W10`), so a
+    sweep has to cover both shapes.
+  * **Delta-only generations exist.** The X300/X500 line answers `isFull=1`
+    with `retcode 210` for every seed and only serves `isFull=0` BROTLI_BSDIFF
+    incrementals, whose `boot` cannot be rebuilt without the exact pre-image.
+    That is a property of the build, not of the seed — a seed sweep will not
+    open it.
+
+  `pending_boot.py` therefore sweeps seeds (`vivo_seed`), then walks forward
+  (`vivo_newest`), and reports "no seed found" separately from "incremental
+  only". Sweeping is rate-limited: past a few thousand queries the origin
+  starts answering HTTP 520, so keep the pool small (≤8) and let a miss stand
+  rather than retrying. A `PD…F` code is the foreign SKU and has no CN
+  package — try the bare code too.
+- **realme (RMX codes)** — same OPPO envelope, but `update/v3` frequently has
+  no artifact for realme budget SKUs (`responseCode 2004`,
+  "artifactV1Result is empty", for every region and letter). Oxygen Updater
+  indexes those by region-suffixed product name (`RMX5108IN`) and its
+  `mostRecentUpdateData` carries the signed CDN link, so
+  `pending_boot.oplus_package` falls through to it after `update/v3` misses.
 
 Two checks before deriving anything from a Xiaomi payload:
 

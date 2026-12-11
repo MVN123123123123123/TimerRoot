@@ -2698,10 +2698,21 @@ public class MainActivity extends Activity {
         }
         new Thread(() -> {
             try {
-                addLog(service.runDetached("fake"));
+                String started = service.runDetached("fake");
+                addLog(started);
+                if (started.startsWith("start failed")) {
+                    final String why = started.substring("start failed: ".length());
+                    addLog("KernelSU stage did not start: " + why);
+                    ui.post(() -> {
+                        showFailure("Exploit did not start", why);
+                        toast("Exploit did not start: " + why);
+                    });
+                    return;
+                }
                 final long start = System.currentTimeMillis();
                 boolean loaded = false;
                 String failure = null;
+                boolean aborted = false;
                 boolean sawLateLoad = false;
                 int lastLen = -1;
                 long lastChange = System.currentTimeMillis();
@@ -2709,6 +2720,23 @@ public class MainActivity extends Activity {
                         < AutoRoot.KSU_STAGE_BUDGET_MS) {
                     Thread.sleep(1000);
                     String tail = service.readLog();
+                    /*
+                     * `timer fake` parks on every path that reaches the
+                     * plant, including a successful late-load, so the process
+                     * disappearing means it refused the profile or hit a
+                     * startup gate. The run has nothing left to wait for:
+                     * without this a refused profile looked exactly like a
+                     * silent plant, and the app sat out the full budget
+                     * before blaming KernelSU for processes that never
+                     * parked.
+                     */
+                    if (!tail.isEmpty() && !service.stageRunning()) {
+                        String reason = FailureClassifier.abortReason(tail);
+                        failure = reason != null ? reason
+                                : "the exploit exited before it planted anything";
+                        aborted = true;
+                        break;
+                    }
                     sawLateLoad |= tail.contains("[ksu] late-load rc=0");
                     if (tail.length() != lastLen) {
                         lastLen = tail.length();
@@ -2828,6 +2856,7 @@ public class MainActivity extends Activity {
                 }
                 addLog(service.readLog());
                 final boolean ok = loaded;
+                final boolean stopped = aborted;
                 final String reason = failure;
                 final String selinuxState = selinux;
                 ui.post(() -> {
@@ -2836,6 +2865,17 @@ public class MainActivity extends Activity {
                         toast("KernelSU loaded: " + selinuxState);
                         refreshDetails();
                         offerSoftRestart();
+                    } else if (stopped) {
+                        /*
+                         * The stage exited instead of parking, so it never
+                         * reached the kernel: a reboot would clean up nothing,
+                         * and saying "parked processes remain" would send the
+                         * user looking for a problem that does not exist.
+                         */
+                        showFailure("Exploit stopped", reason);
+                        toast("Exploit stopped: " + reason);
+                        addLog("the exploit exited before it planted anything: "
+                                + reason + " - nothing was parked");
                     } else {
                         showFailure("KernelSU failed",
                                 reason + " - reboot, then retry");

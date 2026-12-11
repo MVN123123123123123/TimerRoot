@@ -367,6 +367,37 @@ final class FailureClassifier {
         return new Verdict(false, primary, certainty, real, attempts, why);
     }
 
+    /**
+     * The line that explains why a detached stage exited before it parked,
+     * or null when the log has nothing to quote.
+     *
+     * The exploit's `fake` stage parks on every path that reaches the plant,
+     * so the supervisors learn about an early exit from the process being
+     * gone, not from a specific wording. This only picks the reason out of
+     * the short log the aborted process left: the last refusal line if there
+     * is one, otherwise the last line that is not the startup banner.
+     */
+    static String abortReason(String text) {
+        String refusal = null;
+        String last = null;
+        if (text == null) {
+            return null;
+        }
+        for (String line : text.split("\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) {
+                continue;
+            }
+            if (t.startsWith("[-] ")) {
+                refusal = t;
+            }
+            if (!t.startsWith("=== start") && !t.startsWith("[+] ")) {
+                last = t;
+            }
+        }
+        return refusal != null ? refusal : last;
+    }
+
     private static int certaintyOf(String id) {
         for (Sig sig : SIGS) {
             if (sig.id.equals(id)) {

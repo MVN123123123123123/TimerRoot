@@ -1121,6 +1121,20 @@ public class AutoRootService extends Service {
             while (System.currentTimeMillis() < deadline) {
                 Thread.sleep(1000);
                 String log = service.readLog();
+                /*
+                 * `timer fake` parks on every path that reaches the plant, so
+                 * an exit is an abort, not a stage that has not printed yet.
+                 * Without this a pinned profile that the binary refused (the
+                 * wrong conf gate) used up the whole budget and then read as a
+                 * KernelSU timeout, and the replant loop spent every attempt
+                 * on the same refusal.
+                 */
+                if (!log.isEmpty() && !service.stageRunning()) {
+                    String reason = FailureClassifier.abortReason(log);
+                    stage.failure = reason != null ? reason
+                            : "the exploit exited before it planted anything";
+                    return stage;
+                }
                 if (log.length() != lastLength) {
                     lastLength = log.length();
                     lastChange = System.currentTimeMillis();

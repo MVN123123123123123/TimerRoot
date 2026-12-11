@@ -34,6 +34,7 @@ public final class DiagnosticsTest {
         thresholds();
         oncePerVersion();
         forcedRuns();
+        abortReasons();
         scrubbing();
 
         File zipDir = new File(work, "with-service");
@@ -141,6 +142,31 @@ public final class DiagnosticsTest {
         }
         check("ten forced runs still do not count", RunDiagnostics.failedRuns(c), 0);
         check("ten forced runs still arm nothing", RunDiagnostics.pendingPrompt(c), null);
+    }
+
+    /**
+     * The line quoted when a detached stage exited before parking. The
+     * process liveness decides that it aborted; this only picks the reason, so
+     * a refused profile is reported with its own gate line instead of a bare
+     * "exited".
+     */
+    private static void abortReasons() {
+        String refused = "=== start pid=19964 argc=6 argv0=\"/data/local/tmp/timer\""
+                + " argv1=\"--conf\" ===\n"
+                + "[-] conf release mismatch: conf=6.12.81-android16-6"
+                + " running=6.1.172-android14-11\n";
+        check("an abort quotes the refusal",
+                FailureClassifier.abortReason(refused),
+                "[-] conf release mismatch: conf=6.12.81-android16-6"
+                        + " running=6.1.172-android14-11");
+        String lastOnly = "=== start pid=1 argc=6 argv0=\"x\" ===\n"
+                + "[-] base calibration failed\n[!] giving up\n";
+        check("the last refusal wins over an older one",
+                FailureClassifier.abortReason(lastOnly), "[-] base calibration failed");
+        check("a log with no refusal falls back to the last line",
+                FailureClassifier.abortReason("=== start pid=1 ===\n"
+                        + "[!] something stopped us\n"), "[!] something stopped us");
+        check("no log has no reason", FailureClassifier.abortReason(null), null);
     }
 
     /** The scrubber is what stands between a boot serial and a public issue. */
