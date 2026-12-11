@@ -129,6 +129,16 @@ Three traps:
   are identical. The kernel is the port decision, the file hash is not.
   Compare the decompressed `Image`, then still re-run the CVE checks and the
   gates on *that* Image rather than citing the previous build's run.
+- **An identical embedded config is not an identical binary.** A stock GKI
+  defconfig build and a vendor build can embed byte-identical `IKCFG_ST`
+  content (`timerroot-port/boot.img`, `6.1.172-…-g1c369adfa332-ab16037590`,
+  matches the December 2026 Pixel 6.1.172 kernel's config exactly, 7558
+  lines, 0 differing) while the two Images differ on 8428 of 8733 full 4K
+  pages: 71,938 of the 99,265 symbols they share sit at different addresses.
+  Use the config for *geometry* (`sizeof` values, struct field order, which
+  LSM contributes a cred blob, `pcp_free`) and never for an address. Two
+  builds one commit apart under the same `6.1.172-android14-11-` prefix moved
+  `timer_site` by `0x1c`. Derive the addresses every time.
 
 **Check that the bug is still there.** Disassemble `begin_new_exec()` in the
 new `vmlinux` and look at the call order:
@@ -170,6 +180,26 @@ From the factory image of that exact build:
    `system/etc/init/hw/init.rc` that changes slabinfo's DAC mode.
 2. Unpack `boot.img` and extract the raw kernel `Image` and the `vmlinux` with
    symbols.
+
+   Two different sizes get called "the kernel": the arm64 `Image` header at
+   +8 holds `image_size` **including `.bss`**, the boot header at +8 holds
+   `kernel_size`, the member as shipped. On the Pixel 6.1.172 pair those are
+   `0x22c0000` and `0x221da00`; the 665,088-byte gap is normal, and a
+   `kernel_size` equal to the member's file size means the image is intact.
+   The tail is not necessarily one vbmeta either — `timerroot-port/boot.img`
+   (`g1c369adfa332`) carries **three** `AVB0` structs after the kernel: two
+   RSA-4096/SHA-256-signed ones (descriptors `boot` and `generic_kernel`) and
+   the unsigned `AVBf` footer target. Parse each header's
+   `algorithm`/`auth`/`aux`/`*_offset` fields and take the pubkey from the
+   **aux** block; verify `pow(sig, 65537, n)` against the PKCS#1 v1.5
+   SHA-256 of the header concatenated **verbatim** with the aux block. Do not
+   zero the hash field first: `hash_offset` indexes the auth block, so using
+   it as a header offset overwrites the magic and every block reads INVALID.
+   Inside a hash descriptor the variable fields are packed without per-field
+   padding — 116 bytes of fixed body, then name, salt, digest back to back,
+   with only the descriptor's total rounded to 8. Padding each field to 8
+   shifts salt and digest by four bytes and produces hashes that never match.
+   None of this changes a conf value — it identifies the payload.
 3. Extract the `.BTF` section:
 
    ```sh
@@ -308,7 +338,8 @@ Log the hashes, symbol count and the three slabinfo lines.
   POCO C65 `6.6.30`): then there is no
   `android_arch_task_struct_size` and no `task_struct_vendor_size_setup`, so
   `task_alloc_bytes` is the BTF `sizeof(task_struct)`. Confirm that from the
-  symbol, not from the missing key.
+  config's `CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE` and the symbol, not from the
+  missing key.
 - **Honor / MagicOS** — `timerroot-port/honor/honor.py`. Honor publishes no
   browsable index, but the CDN under `update.hihonorcdn.com/TDS/data/bl/files/`
   is anonymous: `v{id}/f1/full/filelist.xml` names that id's zip and
@@ -463,6 +494,17 @@ init_user_ns    init_ucounts    init_groups
 `selinux_state` must be the **base of the struct**, so that the exploit's
 `-7` store lands on the `enforcing` byte (BTF should put `enforcing` at bit 0).
 
+Before you quote a "static read" of any of them, check the symbol is actually
+in the file. A `vmlinux-to-elf` reconstruction's second `LOAD` (`.bss`) has
+`FileSiz 0`, so every symbol above its start exists only in a booted kernel.
+On `g1c369adfa332` that boundary is `0xffffffc00a21da00`: `panic_on_warn`,
+`root_user`, `init_user_ns`, `init_ucounts` and `init_groups` read back
+sensibly from the Image, while `selinux_state`, `posix_timers_cache` and
+`task_struct_cachep` sit above it. Slicing `va - _text` past the end does not
+raise — it returns section bytes, which look like data. Test with
+`symbol - _text < len(Image)` (or `FileSiz` from `llvm-readelf -lW`) before
+writing the claim; those contents come from the QEMU boot, not the file.
+
 ### 2.3 Sizes and offsets from BTF
 
 BTF gives you the structure layouts; slabinfo confirms how the allocator rounds
@@ -499,19 +541,34 @@ BTF only for the member offsets.
 
 ### 2.4 `task_alloc_bytes`
 
-Start with `sizeof(task_struct)` from BTF. On 6.6+ a firmware parameter
-`android_arch_task_struct_size` can add an extension, but only **if it is set**
-— look in the vendor `dtb` / bootconfig of `vendor_boot.img` / `dtbo.img`.
-Known settings range from none to 512, 784 and 1024 bytes. Store the final
-value in `task_alloc_bytes`.
+Start with `sizeof(task_struct)` from BTF. A firmware parameter
+`android_arch_task_struct_size` can add an extension, but only **if it is
+set** — look in the vendor `dtb` / bootconfig of `vendor_boot.img` /
+`dtbo.img`. Known settings range from none to 512, 784 and 1024 bytes. Store
+the final value in `task_alloc_bytes`.
+
+**Whether the hook exists is a config fact, not a version.** It compiles in
+iff the embedded `IKCFG_ST` config has
+`CONFIG_ARCH_WANTS_DYNAMIC_TASK_STRUCT=y` and
+`CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE=y`; the cap is
+`CONFIG_GKI_TASK_STRUCT_VENDOR_SIZE_MAX` (512, 1024 or 1280 by build), not a
+per-family constant. Across the 41 images extracted in the port tree the
+symbol's presence matches those config keys in every case, and it appears on
+`6.1.157`/`6.1.172` while being absent on `6.1.138`/`6.1.162` — so "6.6+"
+is wrong in both directions. Confirm with `nm`, but decide with the config.
 
 A payload with **no `vendor_boot` partition at all** cannot set it. The Redmi
 13C / POCO C65 `gale` (`6.6.30-…-g6b55ce738535`, OS2.0.214.0.VGPEUXM) ships the
 legacy pre-GKI layout (`boot`, `dtbo`, `md1img`, `preloader`, no
 `vendor_boot`) and its vmlinux has no `task_struct_vendor_size_setup`, so
-`task_alloc_bytes` is the BTF `0x12c0`. Do not read that as the silent-zero
-trap: the trap is a kernel that has the hook with an unread parameter. Check
-for the symbol.
+`task_alloc_bytes` is the BTF `0x12c0`. A supplied `boot.img` with no
+`vendor_boot` beside it is *not* the same evidence — the vendor partitions
+merely are not in hand, and the kernel may well carry the hook (the
+`g1c369adfa332` 6.1.172 build does, with cap 1024). Do not read a missing
+`vendor_boot` as the silent-zero trap, and do not read it as proof the
+parameter is unset: the trap is a kernel that *has* the hook with an unread
+parameter. Check the config for the hook, then say plainly whether the value
+is known or unknown.
 
 Which value to record depends on what `scan_task_allocs()` will compare against
 on the platform the conf is for. The scan matches the conf value, the conf

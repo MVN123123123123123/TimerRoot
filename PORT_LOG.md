@@ -3609,3 +3609,143 @@ this workspace — unrelated to this batch).
 
 F12–F16 still need hardware. Every device in
 `timerroot-port/latest-boot-images/` now maps to a profile: 70/70.
+
+---
+
+## Unattributed GKI build — `timerroot-port/boot.img`, 6.1.172-android14-11-g1c369adfa332-ab16037590
+
+The loose `boot.img` at the top of `timerroot-port/` is a factory image with
+no `vendor_boot`, `dtbo`, OTA or manifest beside it, so it names no device.
+It is a **new payload**: no profile in `conf/` carried its banner, and no
+other artifact in the port tree contains the string `1c369adfa332`.
+
+That last point was checked exhaustively rather than assumed. All 518 `.img`
+files under `timerroot-port/` outside `work/` and the vendored kernel sources
+were walked: 334 are `ANDROID!` boot images, and exactly one has a kernel
+member of this size (`0x221da00`) — this file. Reading each image's vbmeta
+tail (seek, not a full read) for the `KERNEL_RELEASE` property found
+`1c369adfa332` in **one** image: this one. The 30 files elsewhere in the tree
+that are exactly 35,772,928 bytes are all Pixel `Image`s and all differ. The
+AVB signing key does not narrow it down either — `7728e30f…` verifies on 32
+other images in the tree across Xiaomi, vivo, Samsung, Honor and OPPO, because
+it is the shared `android14` GKI key rather than a device identity.
+
+- boot.img sha256 `7e564b838e4df954093471690ec4a6be3a10a5a041b005101dd32a39fc01d7d9`
+  — 67,108,864 bytes, header v4, **kernel member uncompressed**, ramdisk 0,
+  cmdline empty, `os_version` unset, no dtb, boot-header `signature_size` 0
+  (signing is the AVB tail, not the v4 header). The kernel member ends at
+  `0x221ea00` and the next 1536 bytes are zero; after that come
+  **three vbmeta blocks**, each `avbtool 1.2.0`:
+  - `0x221f000` — RSA-4096/SHA-256, signed, hash descriptor `boot` over
+    `[0, 0x221f000)`; verifies (header+aux digest matches, signature valid).
+  - `0x221f8c0` — RSA-4096/SHA-256, signed, hash descriptor
+    `generic_kernel` over the kernel member alone: `sha256(salt ||
+    Image[4096:4096+0x221da00])` recomputes to the stored digest exactly.
+    Both signed blocks carry the same key, sha256
+    `7728e30f50bfa5cea165f473175a08803f6a8346642b5aa10913e9d9e6defef6`.
+  - `0x2223000` — the `AVBf` footer target: algorithm **NONE**, no auth
+    block, hash descriptor `boot` over `[0, 0x2223000)` (verifies), and one
+    property `com.android.build.boot.security_patch = 2026-12-05`.
+
+  So the payload is a *signed Google GKI kernel* inside a boot image, with
+  the footer left unsigned. The Pixel 6.1.172 `boot.img` has the same
+  two-signed-blocks layout but signs its footer as well, so the unsigned
+  footer here is a property of this image, not of the format.
+- kernel (Image) sha256 `5fce8eb56cdde138f78aa0c638bf91b095dd0bc8d34cc46057a901c5062b1bfa`
+  — 35,772,928 bytes, `ARM\x64` at +56, `Linux version
+  6.1.172-android14-11-g1c369adfa332-ab16037590 (build-user@build-host)
+  … #1 SMP PREEMPT Fri Aug  7 10:26:45 UTC 2026`.
+- btf.bin carved at Image offset `0x167cce8`, 5,669,939 bytes, sha256
+  `4c9230f96385822663b84b6077cdef4f75641e0704dec8346a34a0eab8a9638d`;
+  vmlinux reconstructed with 99,271 symbols. Work dir:
+  `timerroot-port/work/xi/gki172-boot/` (`kernel`, `kernel.raw`, `Image`,
+  `btf.bin`, `pagesize`, `gki172-vmlinux.elf`); `mass.py` finds it by banner.
+
+**It is a stock GKI `android14-6.1` defconfig build, not a vendor-defconfig
+one.** Its embedded `IKCFG_ST` config is byte-identical to the December 2026
+Pixel 6.1.172 kernel's — 7558 lines, 0 differing either way — while the two
+Images differ on 8428 of 8733 full 4K pages (the 2560-byte tail matches).
+Same config, different binary: 71,938 of the 99,265 symbols the two share sit
+at different addresses, spread over just 38 distinct delta values. So the
+config-derived geometry (`cred` 0xb0/0xc0 with the 4-byte `usage`,
+`k_itimer` 0x108, `task_struct` 0x12c0, the LSM blob order, `pcp_free`)
+carries over from the Pixel profile, and every address was re-derived here.
+Only 27,327 of those shared symbols kept their address, which is also why
+comparing banners is not enough: `g685790ab5382` and `g1c369adfa332` are both
+`6.1.172-android14-11`, and `timer_site` moves 0x1c between them.
+
+- **F1** VULNERABLE. `begin_new_exec` at `0xffffffc0083a75b4`:
+  `exec_mmap` (`…795c`) -> **`posix_cpu_timers_exit`** (`…799c`) ->
+  `exit_itimers` (`…79ac`) -> `flush_itimer_signals`. `CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y`,
+  `CONFIG_ARM64_4K_PAGES=y`, `CONFIG_SLUB=y`, `CONFIG_RANDSTRUCT_NONE=y`.
+- **F2** `init_posix_timers` at `0xffffffc009c15d08`:
+  `kmem_cache_create(…, mov w1,#0x108, 0, 0x4040000, NULL)` →
+  `posix_timers_cache 0xffffffc00a2500a0`. `do_timer_create`
+  `0xffffffc008192ed8` loads it with `adrp x20,0xffffffc00a250000` +
+  `ldr x0,[x20,#0xa0]` and `bl kmem_cache_alloc` at `…92f7c` →
+  **`timer_site = 0xffffffc008192f80`**. `cred_init`
+  `0xffffffc009c0f504`: `kmem_cache_create(…, mov w1,#0xb0, 0,
+  0x4042000, NULL)` → object `0xc0`. `dup_task_struct` at
+  `0xffffffc0080ab9c8`: `mov w1,#0xcc0` (`GFP_KERNEL`), `ldr x0,[x25,#0xa18]`
+  = `task_struct_cachep 0xffffffc00a227a18`, `bl kmem_cache_alloc_node` at
+  `…aba18` → **`copy_process_low21 = 0xaba1c`**. `dup_task_struct` is a real
+  symbol on this build, not inlined into `copy_process`.
+
+  Both caches live above `0xffffffc00a21da00`, i.e. in `.bss` — the
+  reconstructed vmlinux's second `LOAD` segment has `FileSiz 0`. Their
+  contents are **not** in the factory Image and cannot be read statically;
+  the addresses come from `nm` and the disassembly's `adrp`/`ldr` pair. Only
+  the booted kernel (F7 slabinfo) confirms them.
+- **F3/F4** BTF: `cred` 0xb0 (`uid` 0x4, `euid` 0x14, `cap_effective` 0x38,
+  `security` 0x78, `user` 0x80, `user_ns` 0x88, `ucounts` 0x90,
+  `group_info` 0x98); `task_struct` 0x12c0 (`real_cred` 0x830, `cred` 0x838);
+  `k_itimer` 0x108 with `it` at 0x78 and `cpu_timer.node` at +0;
+  `task_security_struct` 0x18. `trace_event_raw_kmem_cache_alloc` puts
+  `bytes_req` at +0x18 vs `call_site` +0x8 -> `alloc_req_off 0x10` (the
+  6.1 layout, not 6.18's 0x18).
+- **F5** `selinux_state 0xffffffc00a27c848`, `panic_on_warn 0xffffffc00a02ac0c`
+  (reads 0), `root_user 0xffffffc00a0505c0` (`usage` reads 1),
+  `init_user_ns 0xffffffc00a050330`, `init_ucounts 0xffffffc00a051e48`,
+  `init_groups 0xffffffc00a0518e0`, `posix_timers_cache 0xffffffc00a2500a0`.
+  `cap_last_cap` (`0xffffffc00906d78c`) reads 0x28 -> `fullcap 0x1ffffffffff`.
+  All are `nm` values. Only `panic_on_warn`, `root_user`, `init_user_ns`,
+  `init_ucounts`, `init_groups` and `cap_last_cap` lie in the file-backed
+  `.kernel` segment and can be read statically; `.bss` starts at
+  `0xffffffc00a21da00`, so `selinux_state` and both `*_cachep` pointers are
+  above `FileSiz` and come from the booted kernel, not the Image.
+  `CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,integrity,selinux,smack,tomoyo,apparmor,bpf"`
+  and `CONFIG_SECURITY_SAFESETID=y` (which this kernel has and the Xiaomi 6.1
+  builds do not) still leave landlock as a zero-cred-blob contributor, so
+  **`selinux_blob_off = 0x0`**.
+- **F6** `validate_conf.py`: **0 errors** — 6/6 symbols match vmlinux, the
+  `do_timer_create` site matches, `copy_process` lows `['0xaba1c']`,
+  `alloc_req_off 0x10` matches BTF. It reports the honest worst case for a
+  4K/order-1 profile: last object `node 0x1f68`, `cred_end 0x2030` against a
+  `0x2000` slab, so it spills on the final object and `run_plant` retries.
+- **F7–F11** QEMU against the factory Image, uid 2000 via `runhigh`, first
+  attempt: `slabinfo` PASS (`posix_timers_cache` obj `0x108`, order 1;
+  `task_struct` obj `0x12c0`, no rounding — confirming the `task_alloc_bytes`
+  guess with no vendor_boot to read), `F7` PASS, `F8` `a=263 f=261 n=1029`,
+  `F9` `recs=4096 kept=4096`, `F10` `made=512 votes=512`, `F11`
+  `resuid=0/0/2000` with `ROOT_SHELL_OK` and `runhigh: uid=2000 euid=2000
+  gid=2000` in the transcript, `pcp reclaim go (slab 8711 -> 4743, 21ms)`
+  present. Transcript:
+  `work/qemu/logs/6.1.172-android14-11-g1c369adfa332-ab16037590.f11-pass.log`;
+  sweep `logs/mass-gki172.json`.
+
+`task_alloc_bytes` is the only value this build could not settle from the
+artifact: `android_arch_task_struct_size` lives in the vendor bootconfig/dtb
+and no `vendor_boot` was supplied. `0x12c0` is what the Image itself allocates
+under QEMU, and F2 confirmed it against the booted kernel's slabinfo
+(`task_struct` object `4800` = `0x12c0`, no rounding);
+`scan_task_allocs()` additionally accepts `+0x310` for a device whose cmdline
+sets the Pixel-class `784`. Re-derive with the real `vendor_boot` if one
+turns up. F12–F16 need hardware, and no device is named to test on.
+
+A regression sweep over every profile in `conf/` (excluding
+`conf/unsupported/`) came back with 149 profiles, of which this host could
+boot 74: **55 pass every gate** — 54 of the 66 generic profiles plus one
+`samsung-*` row. The 19 `samsung-*` profiles that boot all stop at
+`slabinfo=BOOT-FAIL`, and 12 generic plus 63 `samsung-*` profiles report
+`kernel not in workspace`; both are artifacts absent from this machine, not
+regressions. `logs/mass-gki172-full.json` has the details.

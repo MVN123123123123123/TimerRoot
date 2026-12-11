@@ -78,7 +78,7 @@ BTF — the table is a prior, not a substitute).
 | `timer_node_off` | `0x78` | `0x78` | `0x78` | `0x78` | **`0xe0`** (k_itimer grew `rcuref`) |
 | task alloc fn | `dup_task_struct` → `kmem_cache_alloc` (no `_node` here) | `dup_task_struct` → `kmem_cache_alloc_node` | inlined in `copy_process` → `kmem_cache_alloc_node_noprof` | inlined → `_noprof` | either `dup_task_struct` or inlined in `copy_process` → `_noprof` |
 | `sizeof(task_struct)` | `0x1200` | `0x12c0` | `0x12c0` | `0x1440` | `0x1280` |
-| vendor ext present | no (`arch_task_struct_size` absent) | factory Image: no; **firmware can set it** — Nov 2026 Pixel monthly (`CP4A.261105.040`) boots `android_arch_task_struct_size=784` on the cmdline (verified on lynx: `dup_task_struct` records `bytes_req=5584` = `0x12c0+0x310`, slabinfo object 5632) | setup exists, factory images don't set it | yes (`=512`/`784`/`1024`) | yes (`=1024`) |
+| vendor ext present | no (`arch_task_struct_size` absent) | `CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE` decides, **not the version**: present on 6.1.157/6.1.172, absent on 6.1.138/6.1.162 (41 images checked) | setup exists, factory images don't set it | yes (`=512`/`784`/`1024`) | yes (`=1024`) |
 | `sizeof(cred)` / `usage` width | `0xb0` / 4B | `0xb0` / 4B | `0xb8` / 8B | `0xb8` / 8B | `0xb8` / 8B |
 | `cred` uid / euid | `0x4` / `0x14` | `0x4` / `0x14` | `0x8` / `0x18` | `0x8` / `0x18` | `0x8` / `0x18` |
 | `cred` securebits / caps | `0x24` / `0x28` | `0x24` / `0x28` | `0x28` / `0x30` | `0x28` / `0x30` | `0x28` / `0x30` |
@@ -260,6 +260,48 @@ objcopy --dump-section .BTF=btf.bin vmlinux
 sha256sum boot.img vmlinux btf.bin
 ```
 
+**Two numbers look like the kernel size and only one is.** The arm64 Image
+header at +8 carries `image_size` (including `.bss`), the boot header at +8
+carries `kernel_size` (the member as shipped). On the Pixel 6.1.172 pair they
+are `0x22c0000` and `0x221da00` — a 665,088-byte difference that is not
+truncation. A `boot.img` whose `kernel_size` equals its kernel member's file
+size is intact; do not go looking for the missing bytes.
+
+**Count the AVB blocks, do not assume one.** After the kernel comes a tail of
+*multiple* `AVB0` structs. `g1c369adfa332` has three, in `0x221f000..0x2223240`
+(and the second's `0x8c0` bytes are followed by 11,904 zero bytes before the
+third):
+`0x221f000` (RSA-4096/SHA-256, signed, descriptor `boot` over `[0, 0x221f000)`),
+`0x221f8c0` (same key, descriptor **`generic_kernel`** over the kernel member
+alone), and `0x2223000` (the `AVBf` footer target, algorithm `NONE`, one
+descriptor and the `security_patch` property). The Pixel build of the same
+release signs its footer too, so "the footer is unsigned" is not a rule. Each
+header is 256 bytes of big-endian `u32`/`u64`; `auth` and `aux` sizes follow
+`algorithm`, and the pubkey lives in the **aux** block, not the auth one.
+
+Verify with `pow(sig, 65537, n) == PKCS1-v1_5(SHA256(header || aux))` — the
+header is hashed **verbatim**, not with the digest field zeroed:
+`hash_offset` is an offset into the *auth* block, so treating it as a header
+offset scribbles 32 bytes over the `AVB0` magic and every block "fails". That
+mistake makes all 64 GKI-signed images in the tree look invalid, which is the
+tell.
+
+The hash descriptor's variable fields are **packed, with no per-field
+padding**: `AvbHashDescriptor` is 16-byte parent + 8 `image_size` + 32
+`hash_algorithm` + 4×4 lengths/flags + 60 `reserved` = **116 bytes of fixed
+body**, then `partition_name`, `salt` and `digest` run back to back, and only
+the descriptor's total `num_bytes_following` is rounded up to 8. Padding each
+string to 8 individually shifts salt and digest by four bytes and yields a
+digest that looks like a plausible hash and never matches. Read the dump
+before writing the parser: on `g1c369adfa332` block #1 has
+`name@0x74 salt@0x78 digest@0x7c` (name 4, salt 4, digest 32, 156 bytes then
+padded to 160), and the footer block has `name 4, salt 32, digest 32` for
+exactly 184.
+
+The salts are also worth reading rather than assuming empty: both signed
+blocks use `d00df00d` and the footer's `boot` descriptor uses a 64-byte salt.
+A `salt_len` you never parsed is a silent wrong-region hash.
+
 `vmlinux-to-elf` output carries no section headers for `.BTF`, so `objcopy
 --dump-section .BTF=…` fails with `Unable to recognise the architecture of the
 input file`. The BTF is still in the raw `Image`: scan for the header magic
@@ -427,6 +469,23 @@ lands on `enforcing`: BTF must put `enforcing` at bit 0 of the struct, and
 nearest preceding symbol is far away, the store lands in padding — record
 that, as zephyr does).
 
+**Check a value's section before claiming you read it.** A `vmlinux-to-elf`
+reconstruction has two `LOAD`s: the file-backed `.kernel` (`FileSiz == MemSiz`,
+the whole `Image`) and a second for `.bss` with **`FileSiz 0`**. `_text`
+`0xffffffc008000000` … `.bss` start is in the file; anything above it is not.
+On `g1c369adfa332` that split is at `0xffffffc00a21da00`: `panic_on_warn`
+(`0x……a02ac0c`, reads 0), `root_user` (`0x……a0505c0`, `usage` reads 1),
+`init_user_ns`, `init_ucounts`, `init_groups` and `cap_last_cap` are in the
+Image and read back; `selinux_state 0xffffffc00a27c848`,
+`posix_timers_cache 0xffffffc00a2500a0` and `task_struct_cachep
+0xffffffc00a227a18` are **past the end of the file**. Slicing the ELF at
+`va - _text` there does not fail — it silently reads whatever section bytes
+follow `.kernel`, which is how a "static read confirms the Pixel value"
+claim gets written about a kernel that has no such data on disk. Confirm
+with `llvm-readelf -lW`: `FileSiz` on the segment, and `symbol - _text <
+len(Image)`. Cache-pointer contents only exist in the booted kernel — F7's
+slabinfo is the confirmation, not the file.
+
 ### `selinux_blob_off` (F5)
 
 Not a lookup: it is the offset of `task_security_struct` inside the aggregate
@@ -457,15 +516,28 @@ info section, so SELinux is the first cred-blob contributor and the offset is
 
 ### `task_alloc_bytes` (F4)
 
-Start from BTF `sizeof(task_struct)`, then check
-`task_struct_vendor_size_setup()` (6.6+): it parses
-`android_arch_task_struct_size` from the command line, capped at `0x400`
-(6.12/6.6) or `0x500` (6.18). Whether the parameter is **set** is a
-firmware fact — grep the vendor `dtb`/bootconfig in `vendor_boot.img`/
-`dtbo.img`. Known outcomes: many 6.6/6.1 images do not set it (Xiaomi's
-`klimt`/`chagall` 6.6 pair, the Samsung 6.1 kernels), but Xiaomi `haotian`
-6.6.118 does (512); 6.12 sets 512–1024; every late-2026 Pixel family (6.1
-and 6.12) sets 784; the Xiaomi 6.18.21 18-series sets 1024, while OPPO's
+Start from BTF `sizeof(task_struct)`, then check whether the kernel has the
+hook at all. **The hook is a config symbol, not a version.** It exists iff
+`CONFIG_ARCH_WANTS_DYNAMIC_TASK_STRUCT=y` /
+`CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE=y` are in the embedded `IKCFG_ST`
+config, and the cap is `CONFIG_GKI_TASK_STRUCT_VENDOR_SIZE_MAX` (512, 1024 or
+1280 depending on the build) — not a fixed `0x400`/`0x500` per family. Checked
+across 41 extracted images in the port tree: present/absent tracks those two
+symbols in **every** case, and it is present on 6.1.157/6.1.172 and absent on
+6.1.138/6.1.162, so "6.6+" is wrong in both directions.
+
+```sh
+grep -E 'GKI_(DYNAMIC_TASK_STRUCT_SIZE|TASK_STRUCT_VENDOR_SIZE_MAX)' <ikconfig>
+nm vmlinux | grep task_struct_vendor_size_setup      # confirms it, not the identity
+```
+
+When it is present it parses `android_arch_task_struct_size` from the command
+line. Whether that parameter is **set** is a firmware fact — grep the vendor
+`dtb`/bootconfig in `vendor_boot.img`/`dtbo.img`, and `task_alloc_bytes =
+sizeof(task_struct) + that value`. Known outcomes: many images do not set it
+(Xiaomi's `klimt`/`chagall` 6.6 pair, the Samsung 6.1 kernels), but Xiaomi
+`haotian` 6.6.118 does (512); 6.12 sets 512–1024; every late-2026 Pixel family
+(6.1 and 6.12) sets 784; the Xiaomi 6.18.21 18-series sets 1024, while OPPO's
 6.18.21 A6 Pro 5G sets **512** — so 6.18 is not a fixed value either. Read
 it, do not infer it from the version.
 
@@ -484,7 +556,17 @@ vmlinux has no `task_struct_vendor_size_setup`. There is no
 `android_arch_task_struct_size` to find and `task_alloc_bytes` is the BTF
 `sizeof(task_struct)` `0x12c0`. That is not the silent-zero trap in §5: the trap
 is a kernel that *has* the hook and an unread parameter. Distinguish them by
-looking for the symbol, not by the fact that the key is missing.
+the config's `CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE` (confirmed by the symbol),
+not by the fact that the key is missing.
+
+**A missing `vendor_boot` in hand is weaker evidence than a missing
+partition.** `timerroot-port/boot.img` (the `g1c369adfa332` 6.1.172 build)
+arrived with no vendor partitions beside it at all, yet its kernel *does*
+carry the hook (`CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE=y`,
+`CONFIG_GKI_TASK_STRUCT_VENDOR_SIZE_MAX=1024`). The parameter's value is
+unknown there, not absent-and-therefore-zero: the profile records the factory
+`sizeof(task_struct)` and the docs say re-derive when a `vendor_boot` turns
+up. Say which of the two situations you are in.
 
 ### Sanity cross-checks
 
