@@ -139,6 +139,39 @@ Three traps:
   LSM contributes a cred blob, `pcp_free`) and never for an address. Two
   builds one commit apart under the same `6.1.172-android14-11-` prefix moved
   `timer_site` by `0x1c`. Derive the addresses every time.
+- **One banner can need two profiles, and the second one cannot be generic.**
+  Two devices that report the same `uname -r` but resolve to different
+  constants cannot share a file, and the app's ranking decides how to ship
+  them: a top-level profile is `RANK_EXACT` and a `conf/dirty/` one is
+  `RANK_FALLBACK`, with the top level scanned first. So while a generic
+  profile for that banner exists, a pinned one for the same banner can never
+  win automatically — it is only reachable by a manual pick. Two ways this
+  happens, and they are not equally dangerous:
+
+  * **Addresses differ** (vivo `6.1.145-android14-11-maybe-dirty`: PD2528
+    and PD2571 ship different `Image`s under one banner, moving
+    `timer_site`, `selinux_state`, `root_user`, `init_user_ns`,
+    `init_ucounts`, `init_groups` and `panic_on_warn`). A profile for the
+    other device writes the endgame to addresses this one does not have, so
+    ship **no generic** for that banner: put every variant in
+    `conf/dirty/<banner>-<model>.conf`, pinned by `device_model`,
+    `android_release` and `sdk_int`. A device whose pin misses gets no
+    automatic profile and the user picks manually; that is the safe failure.
+  * **Only `task_alloc_bytes` differs** (OPPO `6.18.21-android17-5-o-…`:
+    CPH2777 sets `android_arch_task_struct_size=512` in its vendor bootconfig,
+    CPH2781's `vendor_boot` has an *empty* bootconfig and sets nothing, on the
+    same kernel `Image`). `task_alloc_bytes` is only a match key in
+    `scan_task_allocs()`, which accepts `{T, T+0x310, 0x1640}`, so a wrong
+    value means the scan finds nothing and stops — never a bad write. The
+    largest group can keep the generic profile and the others are pinned.
+    Check before splitting, though: `0x1440` and `0x1640` on 6.12 are the same
+    profile because `T = 0x1440` already accepts `0x1640`.
+
+  `timerroot-port/install_confs.py` makes this decision from the derived
+  constants and writes both kinds; `timerroot-port/verify_port.py` then tests
+  each profile against *its own* `Image`, because `mass.py` picks the factory
+  Image by banner alone and would grade two profiles of one banner against
+  one kernel.
 
 **Check that the bug is still there.** Disassemble `begin_new_exec()` in the
 new `vmlinux` and look at the call order:
@@ -165,7 +198,34 @@ fix. Seen on the 2026-12 batch:
 
 What decides is `posix_cpu_timers_exit` still preceding `exit_itimers`.
 
-Log the banner, fingerprint, page size and the call sequence.
+**The stronger test, and the one to actually run:** `posix_cpu_timers_exit`
+must also come *after* the new mm is installed. `exit_itimers()` running later
+is not enough on its own — a build can dequeue the process timers before
+`exec_mmap()`, in which case the dequeue walks the old signal's timer queue,
+the `rb_erase` the payload needs never reaches the reclaimed page, and every
+plant fails with `hit=1` / `write mode=zero` / `resuid=0/0/2000` unchanged.
+That is byte-for-byte the transcript of a kernel without
+`CONFIG_POSIX_CPU_TIMERS_TASK_WORK`, so the transcript alone cannot tell you
+which one you have.
+
+`check_exec_order()` in `scripts/derive_conf.py` does this comparison and is
+run by every derive (`--inspect` too); it refuses to write a conf when the
+dequeue comes first. `exec_mmap` is inlined on most 6.18 builds, so the
+new-mm marker falls back to `membarrier_exec_mmap`, called right after
+`tsk->mm = mm`. The 2026-12 6.18 batch, both offsets relative to
+`begin_new_exec`:
+
+```
+mars    6.18.21-...-ab16881216   posix_cpu_timers_exit +0xb0  < new mm +0x1cc   FAIL
+CPH2785 6.18.21-...-g96f274a16f90                    +0x440 >          +0x400  PASS
+```
+
+Across the 123 vmlinux images in `timerroot-port/work/xi/`, `mars` is the only
+one that fails, and it is the only profile that fails F11 in QEMU. Such a
+build goes to `conf/unsupported/` with cause B, not into `conf/`.
+
+Log the banner, fingerprint, page size, the call sequence and the
+`check_exec_order()` verdict.
 
 ---
 
@@ -421,6 +481,23 @@ Log the hashes, symbol count and the three slabinfo lines.
   `mostRecentUpdateData`: it is the vendor CDN object with the signature
   already attached, so the normal `Ota` range read works.
   `ota.oxygen_updater()` / `fetch_boot.OXYGEN` do this.
+
+  The CDN behind those Oxygen Updater links (`gauss-compota-c-<region>.allawnofs.com`,
+  behind Akamai) **rejects the OPPO client User-Agent** with a bare
+  `403 Forbidden` on every range request, while a plain `Mozilla/5.0` UA gets
+  `206` immediately. OPPO's own signed links are the other way round. So the
+  UA has to follow the *source* of the URL, not the brand:
+  `pending_boot.extract` picks `ota.UA_WEB` for an `oxygenupdater` package and
+  `ota.UA_PC` for an `oplus-update-v3` one. Treating a 403 here as "the link
+  is expired or region-locked" is the wrong read — check the UA first, since
+  re-resolving the link will not change the outcome.
+
+  A device the v3 check only has an old build for is worth retrying through
+  Oxygen Updater even when that build fetched fine: the A-series stop at the
+  ColorOS 16 `C` letter on v3 (kernel 5.15, below the floor) and only the
+  ColorOS 17 `F` build indexed there has a 6.x kernel. `pending_boot.oplus_package`
+  falls through to OU when every region misses, and `fetch_oplus` retries a
+  below-floor result against the OU build.
 - **vivo / iQOO** — `timerroot-port/fetch_boot.py` (`vivo_*`); the same
   `jvq_param` AES-CBC envelope is in `ota.py`. The service is
   `sysupgrade.vivo.com.cn/vgc/v2/getVgcAndPatch.do`, China only, so these are
@@ -451,9 +528,35 @@ Log the hashes, symbol count and the three slabinfo lines.
   `pending_boot.py` therefore sweeps seeds (`vivo_seed`), then walks forward
   (`vivo_newest`), and reports "no seed found" separately from "incremental
   only". Sweeping is rate-limited: past a few thousand queries the origin
-  starts answering HTTP 520, so keep the pool small (≤8) and let a miss stand
-  rather than retrying. A `PD…F` code is the foreign SKU and has no CN
-  package — try the bare code too.
+  starts answering HTTP 520 and single-query latency climbs from 0.25 s to
+  1–4 s, so keep the total in flight modest and cache every seed found
+  (`work/vivo_seeds.json`) rather than re-sweeping a device. A `PD…F` code is
+  the foreign SKU and has no CN package — try the bare code too.
+
+  **Which models the CN service carries.** A seed only exists if that SKU
+  ships CN firmware, and the overseas ones do not: `PD2529` (vivo V70),
+  `PD2504` (`V60e`), `PD2548` (V70 Elite) answer `retcode 210` to 960 seeds
+  across every branch, and the `cy`/`language` envelope fields change nothing
+  (tried `CN-ZH`, `IN`, `TH`, `GLO`, `RU`). The global firmware lives behind a
+  different service, so those devices have no fetchable boot image here at all
+  — record "not on the CN update service" rather than "no seed found".
+  `iQOO Z11 Lite`/`T6 Lite` style entries resolve to the CN code fine.
+
+  The model↔kernel table comes from vivo's GPL source portal, which is the
+  only public listing of it:
+
+  ```
+  POST https://opensource.vivo.com/api/project/getProjectPage
+  {"pageNum": 1, "pageSize": 200}
+  ```
+
+  It answers 125 `android_<branch>_kernel_<soc>` projects whose `description`
+  is a comma-separated device list, so it maps a public name to its kernel
+  branch (`vivo S60` → `android_16.0_kernel_MT6881`). That pins the *branch*
+  a seed search should try first, and it is worth a look before concluding a
+  model is unreachable. It does not carry version strings, and the download
+  bucket `sysuptxdl.vivo.com.cn` refuses listing (`AccessDenied` /
+  `NoSuchKey`), so seeds still come from the sweep.
 - **realme (RMX codes)** — same OPPO envelope, but `update/v3` frequently has
   no artifact for realme budget SKUs (`responseCode 2004`,
   "artifactV1Result is empty", for every region and letter). Oxygen Updater
@@ -1028,6 +1131,23 @@ pfn ineligible instead of selecting it; on those, seeing the value means the
 capture window is still too short. Stop, re-run the whole profile with a longer
 settle before `ids`, and record the miss; retrying F11 or adding guest memory
 only buries it.
+
+**A swapped id pair is the same failure wearing valid ids.** On a busy vendor
+device the two ids can come out the other way round — a field log from a
+6.18.21 `tornado` kernel printed `[ids] page_alloc=318 page_free=320` while the
+kernel's own `events/kmem/mm_page_alloc/id` reads `320` and
+`events/kmem/mm_page_free/id` reads `318`. Nothing is out of range, so the
+`FAIL(ids=…)` check above cannot see it, but calibration's burst only
+allocates: `vote_base()` matches no `mm_page_alloc` records and the run dies at
+`best=0 count=0` with `site` nonzero and slabinfo confirming the geometry —
+the two facts that rule out a wrong `timer_site`. The old discovery took the
+id pair from the single pfn with the most records; one pfn that direct reclaim
+frees in the faulting task's context (free), then hands to the next fault
+(alloc), then we free at `munmap` (free) outvoted a thousand ordinary pairs.
+Discovery now votes by agreeing pfns and trusts `events/kmem/<event>/id` when
+it can be read (it is created `0440 root:root`, so usually it cannot), logging
+`[!] page event ids: capture voted … tracefs says …` on a disagreement. Do not
+re-run or re-derive the profile for a swapped pair; the fix is in the binary.
 
 **`hit=1` proves the reclaim, never the write.** `scan_reclaim()` sets the hit
 when *any* spray thread's `page_alloc` took the victim pfn after a `page_free`.

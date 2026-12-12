@@ -242,5 +242,61 @@ class CredReqTests(unittest.TestCase):
         self.assertEqual(dc.find_cred_req('vmlinux', {}, {}, 0xb0), 0xb0)
 
 
+class ExecOrderTests(unittest.TestCase):
+    """F1: the timer dequeue must follow the new-mm install."""
+
+    FUNC = 0x1000
+
+    def _run(self, insns, symbols=None):
+        symbols = symbols if symbols is not None else {'begin_new_exec': self.FUNC}
+        with mock.patch.object(dc, 'disassemble_at', return_value=insns):
+            return dc.check_exec_order('vmlinux', symbols, {})
+
+    def _bl(self, offset, name):
+        return (self.FUNC + offset, 'bl', f'0x{self.FUNC + offset + 4:x} <{name}>')
+
+    def test_dequeue_after_mm_install_passes(self):
+        ok, detail = self._run([
+            self._bl(0x400, 'exec_mmap'),
+            self._bl(0x42c, 'exec_task_namespaces'),
+            self._bl(0x440, 'posix_cpu_timers_exit'),
+            self._bl(0x44c, 'exit_itimers'),
+        ])
+        self.assertTrue(ok, detail)
+
+    def test_dequeue_before_mm_install_fails(self):
+        # mars (OPPO PMX110, 6.18.21-ab16881216): inlined dup_task_struct and
+        # an exec path that drops the timers before the mm is replaced.
+        ok, detail = self._run([
+            self._bl(0x0b0, 'posix_cpu_timers_exit'),
+            self._bl(0x0c0, 'exit_itimers'),
+            self._bl(0x1cc, 'membarrier_exec_mmap'),
+            self._bl(0x3d0, 'exec_task_namespaces'),
+        ])
+        self.assertFalse(ok)
+        self.assertIn('before the new mm', detail)
+
+    def test_inlined_exec_mmap_uses_membarrier_marker(self):
+        ok, detail = self._run([
+            self._bl(0x100, 'membarrier_exec_mmap'),
+            self._bl(0x140, 'posix_cpu_timers_exit'),
+        ])
+        self.assertTrue(ok, detail)
+
+    def test_missing_new_mm_marker_fails_closed(self):
+        ok, detail = self._run([self._bl(0x100, 'posix_cpu_timers_exit')])
+        self.assertFalse(ok)
+        self.assertIn('cannot tell', detail)
+
+    def test_missing_dequeue_fails_closed(self):
+        ok, detail = self._run([self._bl(0x100, 'exec_mmap')])
+        self.assertFalse(ok)
+        self.assertIn('not called', detail)
+
+    def test_missing_begin_new_exec_raises(self):
+        with self.assertRaises(dc.DeriveError):
+            self._run([], symbols={})
+
+
 if __name__ == '__main__':
     unittest.main()

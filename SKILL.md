@@ -194,8 +194,28 @@ The order *is* the exploit: the stale node is queued, the mm/nsproxy are
 replaced, `posix_cpu_timers_exit` is the last user of the pids, and the
 reclaimed slab is still reachable. If the order is fixed, stop — no port.
 
-Gate: banner + fingerprint + page size + the disassembled call sequence in
-`PORT_LOG.md`.
+The order that actually matters is **`posix_cpu_timers_exit` after the new mm
+is installed**. `exit_itimers()` coming later is not sufficient on its own:
+a kernel that dequeues the process timers before `exec_mmap()`/
+`membarrier_exec_mmap()` walks the *old* signal's timer queue, and the
+`rb_erase` the payload depends on never reaches the reclaimed page. That
+build fails every plant with `hit=1`, `reaped`, `write mode=zero`,
+`resuid=0/0/2000` unchanged — the same transcript as a kernel without
+`CONFIG_POSIX_CPU_TIMERS_TASK_WORK`, and equally unfixable from the conf.
+
+`check_exec_order()` in `scripts/derive_conf.py` (run by every derive and by
+`--inspect`) compares the two call offsets and refuses to write a conf when
+the dequeue comes first. `exec_mmap` is inlined in most 6.18 builds, so the
+new-mm marker falls back to `membarrier_exec_mmap`, which `exec_mmap()` calls
+immediately after `tsk->mm = mm`.
+
+```
+mars    6.18.21-…-ab16881216  posix_cpu_timers_exit +0xb0  < new mm +0x1cc   FAIL
+CPH2785 6.18.21-…-g96f274a16f90                    +0x440 >          +0x400  PASS
+```
+
+Gate: banner + fingerprint + page size + `check_exec_order()` output (and the
+disassembled call sequence) in `PORT_LOG.md`.
 
 ---
 
@@ -334,6 +354,12 @@ and `left child uid=2000` — the spray reclaims the page but the stale
 `rb_erase` never runs on it. See §11 "Config-gated erase" for why, and treat
 the release as **unsupported by configuration**, not as a derivation bug:
 retrying, changing constants, or picking different plant modes will not help.
+
+The same transcript has a second cause that has nothing to do with the config:
+an `exec_task_namespaces`/`posix_cpu_timers_exit` order that dequeues the
+process timers before the new mm exists (`mars`, 6.18.21-ab16881216). Before
+blaming the config, run `check_exec_order()` — it distinguishes the two in one
+call and both are marked unsupported.
 
 Cheat sheet: `CONFIG_POSIX_CPU_TIMERS_TASK_WORK` is `default y if
 CONFIG_POSIX_TIMERS && CONFIG_HAVE_POSIX_CPU_TIMERS_TASK_WORK`, and arm64 only
@@ -698,6 +724,10 @@ Gates (each prints its evidence in the log):
   when the wrong Image booted. Compare `kernel=` and `pagesize=` against the
   conf as well — `mass.py`'s `gate_target()` now does.
 - **F8** `timer ids` → page event ids, no `dmesg` noise; safe without reboot.
+  On many builds the two are adjacent, with `mm_page_free` immediately before
+  `mm_page_alloc` (318/320 on 6.18.21); a line that prints them the other way
+  round is a discovery bug, not a profile problem — see the swapped-`[ids]`
+  row in Diagnostics.
 - **F9** `timer probe` → `[probe] pair pfn` agrees with `base`, `mod264`
   dominance consistent with `timer_alloc`, no `victim index missing`; safe to
   re-run (no victim armed).
@@ -988,6 +1018,7 @@ Grep the log; each line maps to one cause.
 | `fake cred spills` | node offset or cred size wrong | re-derive `timer_node_off` / `cred_size` |
 | `burst missed` | spray too slow, device loaded | more `SPRAY_POST`, settle longer |
 | `[ids] page_alloc=… page_free=<huge>` (`FAIL(ids=… uninit=0x656d6b3a)`) | on pre-fix builds: `pairs[np].free_type` was never initialised, so a pfn whose free record fell outside the capture window kept stack garbage, and the selection loop accepted it because it only tests `!= alloc_type`. The stored id is masked to 16 bits, so any value with high bits set (e.g. `0x656d6b3a`, whose low half happens to read as `":kme"`) is proof it was never parsed. Fixed in `cdd1e51e…` (`free_type = 0` at pair creation); seen intermittently at 16K pages before that | not a profile defect — re-run the profile with a longer settle before `ids` so the free lands in the window. Do **not** raise the guest memory (that starves the reclaim these profiles need). `mass.py` rejects the value because the discover loop only accepts ids 1..1024 |
+| `[ids] page_alloc=A page_free=B` with A and B adjacent but **swapped**, then `[base] made=512 site=<nonzero> slide=… best=0 count=0` and `[+] slab geometry confirmed by slabinfo` | `discover_page_types()` used to take the id pair of the single pfn with the most records. Direct reclaim run in the faulting task's own context frees a page cache page (`common_pid` is that task), the next fault is handed the same pfn, and `munmap` frees it again: three records, free→alloc→free. That pfn outvoted the ~1024 ordinary two-record pfns, so `g_t_page_alloc` held the `mm_page_free` id (318 on 6.18.21; `mm_page_alloc` is 320). The calibration burst only allocates, so `vote_base()` matched nothing. `site` nonzero plus a slabinfo match is what separates it from a wrong `timer_site` | fixed: the pair is voted by how many pfns agree, and `events/kmem/<event>/id` is used when readable (tracefs creates it `0440 root:root`). `[!] page event ids: capture voted … tracefs says …` names a disagreement; re-run the run under less memory pressure instead of editing the profile |
 | `no zombie` | killer race lost | check the `CLOCK_THREAD_CPUTIME_ID` path |
 | `cred writes did not land` | wrong `cred_uid_off` | re-derive |
 | `setuid(0) failed` | caps missing → `fake_caps_off` wrong | re-derive |
@@ -1005,7 +1036,7 @@ Grep the log; each line maps to one cause.
 | F7 passes for a profile whose Image is not the one booted | the gate only checked `target=lynx`, a constant the binary prints for every profile | also compare `kernel=`/`pagesize=` against the conf (current `gate_target()`) |
 | `runhigh: uid=0 …` in a transcript claimed as F11 evidence | the port tree's `runhigh` only raised `rlimit`, it never dropped privileges | rebuild `runhigh` so it `setresgid`/`setresuid`s to 2000; the gate now fails such a run outright |
 | `no KASLR slide` on `fake` | slide missing before the first endgame write | `calibrate_base()` must store `g_slide` from `site0`; re-run probe |
-| `burst hit=1`, clean `write mode=zero`, then `left child uid=2000` on **all six** plants | the kernel has no `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`, so the fired timer is expired inline in tick/irq context and the exit path never dequeues the stale node — the reclaim succeeds, the `rb_erase` never happens | not fixable from the conf: mark the release unsupported by configuration (see "Config-gated erase" below) |
+| `burst hit=1`, clean `write mode=zero`, then `left child uid=2000` on **all six** plants | two causes, same transcript: (a) the kernel has no `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`, so the fired timer is expired inline in tick/irq context, or (b) `begin_new_exec` calls `posix_cpu_timers_exit` **before** the new mm is installed, so the dequeue walks the old signal's queue — in both the exit path never runs `rb_erase` on the reclaimed node, so the reclaim succeeds and the write never happens | not fixable from the conf. Run `check_exec_order()` first (it names the case); either way mark the release unsupported — see "Config-gated erase" and `conf/unsupported/README.md` |
 | panic on first touch | any wrong constant | the log names the stage |
 
 ### Config-gated erase — `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`

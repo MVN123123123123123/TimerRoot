@@ -3610,6 +3610,27 @@ this workspace — unrelated to this batch).
 F12–F16 still need hardware. Every device in
 `timerroot-port/latest-boot-images/` now maps to a profile: 70/70.
 
+### Field report — `hongkong` on the `tornado` payload (swapped page-event ids)
+
+A 0.51 field log from a Xiaomi 18 Pro (`hongkong`, model `2609BPN61G`) running
+the `tornado` Image (`6.18.21-…-g73d8f0bd19e0-ab16191870-4k`) died at
+`[base] made=512 site=0xffffffde5dfdd224 slide=0x1dddc00000 best=0 count=0`.
+The profile was right: `site - slide` is the conf's `timer_site`, slabinfo
+confirmed `order=1 size=0x2000 obj=384 per=21`, and the drain ran (29 timers,
+21 free). The tell was `[ids] page_alloc=318 page_free=320`: this kernel
+numbers `mm_page_free` 318 and `mm_page_alloc` 320 — the QEMU row above prints
+`a=320 f=318` for the same Image — so discovery had the pair swapped and
+`vote_base()` was scanning the all-allocation calibration burst for frees.
+
+`discover_page_types()` took the id pair of the single pfn with the most
+records. A pfn that direct reclaim frees in the faulting task's own context,
+then hands to our next fault, and that `munmap` frees again has three records
+(free, alloc, free) and outvoted the ~1024 ordinary two-record pfns. The
+discovery now votes by how many pfns agree and trusts
+`events/kmem/<event>/id` when that file is readable. Re-run in QEMU against
+this Image after the change: `[ids] page_alloc=320 page_free=318`, base vote
+`count=512`, F11 `resuid=0/0/2000`.
+
 ---
 
 ## Unattributed GKI build — `timerroot-port/boot.img`, 6.1.172-android14-11-g1c369adfa332-ab16037590
