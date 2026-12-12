@@ -1088,8 +1088,8 @@ Beware the stale-transcript objection: a blocked log taken before the harness
 periodicity says order=…` and the `pcp reclaim go (slab -1 -> -1, 0ms)`
 fallback, because uid 2000 could not read the file. That older signature still
 proved the block, but it invites "the harness was broken". Re-run with the
-current canonical `timer` (sha256 `cdd1e51e…`) and the log gains `slab
-geometry confirmed by slabinfo: order=1 size=0x2000` plus a real
+current canonical `timer` (the sha256 printed for `p7a/timer_p7a`) and the log
+gains `slab geometry confirmed by slabinfo: order=1 size=0x2000` plus a real
 `slab 8711 -> 4805` delta — and F11 still fails on all six plants. Keep the
 post-fix run (`logs/<release>.f11-1.log`/`.f11-2.log` plus the runner summary
 `logs/recheck-*.json`, which carries the read slab geometry) as the evidence
