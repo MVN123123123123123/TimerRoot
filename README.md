@@ -1,4 +1,6 @@
-# TimerRoot
+# TimerRoot (alt name: Chillet's lab)
+
+smol update: the app will be renamed to the alt name soon. Because, uh it will be a lab for me to test CVE temp roots on Android, not just the current UAF exploit.
 
 **Definitely for Research use only** Use it only on hardware you own or are explicitly
 allowed to modify :)
