@@ -14,11 +14,12 @@ import android.os.DeadObjectException;
 import android.os.IBinder;
 import android.os.PowerManager;
 
-import java.security.KeyPair;
-import java.security.interfaces.RSAPublicKey;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import rikka.shizuku.Shizuku;
 
@@ -54,7 +55,6 @@ public class AutoRootService extends Service {
     /** High-importance channel so the status notification may use a full-screen intent. */
     private static final String CHANNEL_BOOT = "auto_root_boot";
     private static final int NOTIFICATION_ID = 41;
-    private static final String SHIZUKU_PACKAGE = "moe.shizuku.privileged.api";
 
     private Thread worker;
     private PowerManager.WakeLock wakeLock;
@@ -65,6 +65,28 @@ public class AutoRootService extends Service {
     private IUserService userService;
     /** True once this service instance has called startForeground(). */
     private boolean foregroundStarted;
+    /**
+     * The conf-relative profile name the last attempt ran with, or "". Set
+     * where the run resolves its conf, read when the outcome is classified,
+     * because the outcome string itself does not name the profile.
+     */
+    private String lastConfLabel = "";
+    /**
+     * sha256 of the exploit that was installed for this attempt, or "". Set
+     * right after install() and read when the outcome is classified; the app
+     * process cannot read /data/local/tmp/timer, so this has to be captured
+     * while the service is still reachable rather than looked up at report
+     * time.
+     */
+    private String lastBinarySha = "";
+    /**
+     * The raw console text of the last stage that could fail, or "" if none
+     * ran. The outcome string returned from attempt() is rewritten for humans
+     * - shellStageFailure() replaces the exploit's own words with a sentence -
+     * so classifying the result alone would match nothing. Reports are built
+     * from this instead.
+     */
+    private String lastRawOutput = "";
     /** True once the exploit has actually been started this boot. */
     private boolean exploitStarted;
     /**
@@ -366,6 +388,38 @@ public class AutoRootService extends Service {
         AutoRoot.clearRunPhase(this);
         AutoRoot.record(this, result);
         int kind = AutoRoot.classify(result);
+        /*
+         * Classify the attempt before the process decides whether to stop. A
+         * boot failure is otherwise invisible: it happens with no user watching,
+         * on a device that will not retry until the next boot, so the count that
+         * arms the log-bundle prompt has to be kept here.
+         */
+        try {
+            /*
+             * Classify the exploit's own text, not only the sentence attempt()
+             * returned: shellStageFailure() and the KernelSU stage rewrite the
+             * failing lines into user-facing wording, and those rewritten
+             * strings match no signature. The result string is appended so a
+             * success marker is still visible, and stands alone for failures
+             * that never got as far as printing anything.
+             */
+            String evidence = lastRawOutput.isEmpty()
+                    ? result : lastRawOutput + "\n" + result;
+            /*
+             * AutoRoot.classify() is the authority on success: it requires the
+             * "root shell ready" prefix that attempt() only produces after its
+             * own uid=0 / KernelSU test passed.
+             */
+            FailureClassifier.Verdict verdict = RunDiagnostics.offer(
+                    this, evidence, kind != AutoRoot.RESULT_FAILED,
+                    recoverPhase != null ? recoverPhase : "shell",
+                    lastConfLabel, lastBinarySha);
+            if (!verdict.ok) {
+                log("diagnosis: " + verdict.why);
+            }
+        } catch (Throwable t) {
+            log("diagnosis skipped: " + t);
+        }
         log((kind == AutoRoot.RESULT_KSU ? "success: "
                 : kind == AutoRoot.RESULT_SHELL ? "partial (no KernelSU): "
                 : "failed: ") + result);
@@ -393,6 +447,15 @@ public class AutoRootService extends Service {
 
     private String attempt() throws Exception {
         String started = null;
+        /*
+         * Cleared per attempt so a report can only ever contain text from this
+         * attempt. Without this, a retry that fails early would carry the
+         * previous attempt's diagnostic lines into its report and be classified
+         * under a signature it never printed.
+         */
+        lastRawOutput = "";
+        lastConfLabel = "";
+        lastBinarySha = "";
         if (recoverPhase != null) {
             /*
              * The dead process already spent this boot's trigger, whether or
@@ -498,6 +561,14 @@ public class AutoRootService extends Service {
         if (service == null) {
             return "could not bind the Shizuku user service";
         }
+        /*
+         * A profile the user imported lives only in app storage; the shell
+         * service has to stage a copy where the exploit can open it. Doing it
+         * here, before the run, is the same push the app performs on bind, so
+         * an imported profile survives a reboot even if the app is never
+         * opened again.
+         */
+        ImportedProfile.stage(this, service);
 
         if (PHASE_FAKE.equals(recoverPhase)) {
             /*
@@ -554,6 +625,14 @@ public class AutoRootService extends Service {
             return "could not install the bundled exploit: " + installed;
         }
         /*
+         * Record which profile the run will use while the service is known to
+         * be healthy. A failure later names the profile in the diagnostic log
+         * but not in the outcome string, so the report would lose the one
+         * field that says which conf to fix.
+         */
+        lastConfLabel = resolveConfLabel(service);
+        lastBinarySha = resolveBinarySha(service);
+        /*
          * Probe the whole device and write it to the latest timer debug log
          * before anything destructive runs, so a failed or parked plant still
          * leaves the kernel boot parameters, CPU/memory layout, SELinux state
@@ -571,10 +650,21 @@ public class AutoRootService extends Service {
         }
         String target = service.run("target");
         if (!target.contains("target=lynx")) {
+            lastRawOutput = target;
             return "installed exploit rejected for this kernel: " + target.trim();
         }
 
-        boolean samsung = AutoRoot.isSamsungMode(this);
+        /*
+         * The service has the pin, so ask it which endgame it will actually
+         * run: a chosen Samsung profile overrides the stored mode, and a
+         * chosen generic one cancels it.
+         */
+        boolean samsung;
+        try {
+            samsung = service.isSamsungMode();
+        } catch (Throwable t) {
+            samsung = AutoRoot.isSamsungMode(this);
+        }
         if (samsung) {
             String problem = AutoRoot.samsungManagerProblem(this);
             if (problem != null) {
@@ -606,6 +696,12 @@ public class AutoRootService extends Service {
         }
         if (!output.startsWith("root shell ready")) {
             log("full shell-stage output: " + UserService.SHELL_LOG);
+            /*
+             * Keep the raw text: the return value below is rewritten into a
+             * sentence for the status screen, and the exploit's own literals
+             * are the only thing the classifier can match on.
+             */
+            lastRawOutput = output;
             return "exploit did not reach uid=0: " + shellStageFailure(output);
         }
         if (samsung) {
@@ -844,12 +940,27 @@ public class AutoRootService extends Service {
                     break;
                 }
                 if (stage.loaded) {
-                    String selinux = keepPermissive(active);
+                    String selinux;
+                    if (AutoRoot.keepPermissiveEnabled(this)) {
+                        selinux = keepPermissive(active);
+                    } else {
+                        selinux = "selinux=" + tail(readSelinuxQuietly(active))
+                                + " (keep permissive off)";
+                    }
                     log("KernelSU active: " + selinux);
                     log(tail(readLogQuietly(active)));
                     return "KernelSU active (" + selinux + ")";
                 }
-                log(tail(readLogQuietly(active)));
+                String stageLog = readLogQuietly(active);
+                log(tail(stageLog));
+                /*
+                 * Keep the stage's raw log for the report. stage.failure is a
+                 * sentence written for the status screen; the log is what
+                 * names the failing stage the classifier keys on.
+                 */
+                if (!stageLog.isEmpty()) {
+                    lastRawOutput = stageLog;
+                }
                 failure = stage.failure;
                 if (!stage.replant) {
                     break;
@@ -936,6 +1047,23 @@ public class AutoRootService extends Service {
     }
 
     /**
+     * The current SELinux mode, taken from the service's own info() report so
+     * the log line after a KernelSU load is meaningful even when the user
+     * turned the permissive re-apply off.
+     */
+    private static String readSelinuxQuietly(IUserService active) {
+        try {
+            for (String line : active.info().split("\n")) {
+                if (line.startsWith("selinux=")) {
+                    return line.substring("selinux=".length()).trim();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "unknown";
+    }
+
+    /**
      * Supervises one `timer fake` plant. A plant needs minutes, not seconds:
      * three internal attempts, each waiting for its child to exec and be
      * killed. The 90 s window this used to have expired while the plant was
@@ -993,6 +1121,20 @@ public class AutoRootService extends Service {
             while (System.currentTimeMillis() < deadline) {
                 Thread.sleep(1000);
                 String log = service.readLog();
+                /*
+                 * `timer fake` parks on every path that reaches the plant, so
+                 * an exit is an abort, not a stage that has not printed yet.
+                 * Without this a pinned profile that the binary refused (the
+                 * wrong conf gate) used up the whole budget and then read as a
+                 * KernelSU timeout, and the replant loop spent every attempt
+                 * on the same refusal.
+                 */
+                if (!log.isEmpty() && !service.stageRunning()) {
+                    String reason = FailureClassifier.abortReason(log);
+                    stage.failure = reason != null ? reason
+                            : "the exploit exited before it planted anything";
+                    return stage;
+                }
                 if (log.length() != lastLength) {
                     lastLength = log.length();
                     lastChange = System.currentTimeMillis();
@@ -1149,48 +1291,23 @@ public class AutoRootService extends Service {
      * The server daemonizes, so its pid is not a child of the starter call.
      */
     private boolean shizukuServerRunning() {
-        try {
-            KeyPair pair = AutoRoot.keyPair(this);
-            AdbLocal.Result result = AdbLocal.shell("127.0.0.1", AutoRoot.adbPort(this),
-                    pair.getPrivate(), (RSAPublicKey) pair.getPublic(),
-                    "pidof shizuku_server", 15000);
-            return result.finished && result.output.trim().matches("[0-9]+");
-        } catch (Throwable t) {
-            return false;
-        }
+        return ShizukuStarter.serverRunning(this);
     }
 
     /**
      * Runs Shizuku's own starter as the shell user over adbd. This is exactly
      * what Shizuku's wireless-debugging boot path does, except the port is
-     * fixed (persist.adb.tcp.port) and comes from adb_keys, not mDNS.
+     * fixed (persist.adb.tcp.port) and comes from adb_keys, not mDNS. su is
+     * not attempted: the boot path has nobody to answer its prompt.
      */
     private String startShizuku() {
-        try {
-            KeyPair pair = AutoRoot.keyPair(this);
-            String command = "P=$(pm path " + SHIZUKU_PACKAGE + " | head -n1 | cut -d: -f2); "
-                    + "D=$(dirname \"$P\"); "
-                    + "L=$(ls \"$D\"/lib/*/libshizuku.so 2>/dev/null | head -n1); "
-                    + "echo \"apk=$P\"; echo \"lib=$L\"; "
-                    + "[ -x \"$L\" ] || { echo NO_STARTER; exit 1; }; "
-                    + "\"$L\" --apk=\"$P\"; echo STARTER_DONE";
-            AdbLocal.Result result = AdbLocal.shell("127.0.0.1", AutoRoot.adbPort(this),
-                    pair.getPrivate(), (RSAPublicKey) pair.getPublic(),
-                    command, 45000);
-            String output = result.output == null ? "" : result.output.trim();
-            log("adb starter raw: " + (output.isEmpty() ? "(no output)" : tail(output)));
-            if (result.needsAuthorization) {
-                return "TimerRoot's ADB key is not authorized yet - connect it once"
-                        + " from a computer or tap Allow on the device";
-            }
-            if (result.finished) {
-                return "launched";
-            }
-            String error = result.error == null ? "no response" : result.error;
-            return "adb: " + error + (output.isEmpty() ? "" : " / " + output);
-        } catch (Throwable t) {
-            return "adb failed: " + t;
+        ShizukuStarter.Result result = ShizukuStarter.start(this, false);
+        log("adb starter raw: " + (result.output.isEmpty()
+                ? "(no output)" : tail(result.output)));
+        if (result.started) {
+            return "launched";
         }
+        return result.detail;
     }
 
     private IUserService bindUserService() {
@@ -1219,10 +1336,14 @@ public class AutoRootService extends Service {
             userService = holder[0];
             try {
                 // The user service runs as shell and cannot read the app's
-                // device-protected mode preference, so pass it explicitly.
+                // device-protected preferences, so both the mode and the
+                // pinned profile are passed explicitly. The pin matters most
+                // here: at boot, a "-maybe-dirty" kernel has nothing else to
+                // identify it by.
                 userService.setSamsungMode(AutoRoot.isSamsungMode(this));
+                userService.setProfileOverride(AutoRoot.profileOverride(this));
             } catch (Throwable t) {
-                log("setSamsungMode failed: " + t);
+                log("setSamsungMode/setProfileOverride failed: " + t);
             }
             return holder[0];
         } catch (Throwable t) {
@@ -1375,6 +1496,51 @@ public class AutoRootService extends Service {
             return trimmed;
         }
         return "..." + trimmed.substring(trimmed.length() - 400);
+    }
+
+    /**
+     * The conf-relative name of the profile the service will run with, or "".
+     * Mirrors MainActivity.resolveConfLabel(); kept separate so the boot path
+     * does not need an Activity to name the profile in a report.
+     */
+    private static String resolveConfLabel(IUserService service) {
+        try {
+            String json = service.listProfiles();
+            JSONObject root = new JSONObject(json);
+            String pin = root.optString("override", "");
+            if (!pin.isEmpty()) {
+                return pin;
+            }
+            JSONArray profiles = root.optJSONArray("profiles");
+            if (profiles == null) {
+                return "";
+            }
+            for (int i = 0; i < profiles.length(); i++) {
+                JSONObject p = profiles.optJSONObject(i);
+                if (p != null && p.optBoolean("automatic", false)) {
+                    return p.optString("name", "");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /**
+     * sha256 of the installed exploit, or "". The boot path has the service
+     * bound, so this is a local call - but it is still wrapped, because a
+     * dead binder here must not turn a boot failure into a crash.
+     */
+    private static String resolveBinarySha(IUserService service) {
+        try {
+            if (service == null) {
+                return "";
+            }
+            JSONObject root = new JSONObject(service.binaryInfo());
+            return root.optString("sha256", "");
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     /**

@@ -34,6 +34,12 @@ final class DeviceProbe {
 
     /** World-readable, so adb can read it while the device is still locked. */
     static final String DEBUG_LOG = "/data/local/tmp/timer-debug.log";
+    /**
+     * The binary's own line-by-line, fsynced transcript of the last run. Not
+     * read by the app normally, but it is the copy that survives a panic, so
+     * the issue bundle carries it.
+     */
+    static final String LAST_LOG = "/data/local/tmp/timer_last.log";
     private static final int LOG_LIMIT = 256 * 1024;
     private static final SimpleDateFormat STAMP =
             new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US);
@@ -102,6 +108,10 @@ final class DeviceProbe {
                         + "sha256sum /data/local/tmp/timer 2>/dev/null"));
         sb.append(entry(service, "profiles",
                 "ls -R /data/local/tmp/timer-conf 2>&1 | head -n 60"));
+        sb.append(entry(service, "imported_profiles",
+                "ls -l /data/local/tmp/timer-conf-pushed 2>&1"));
+        sb.append(entry(service, "binary_backups",
+                "ls -l /data/local/tmp/timer-backups 2>&1 | head -n 20"));
         sb.append(entry(service, "ksud", "ls -l /data/local/tmp/w/ksud 2>&1"));
         sb.append("-- environment --\n");
         sb.append(entry(service, "tracing",

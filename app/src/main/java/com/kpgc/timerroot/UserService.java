@@ -1,10 +1,14 @@
 package com.kpgc.timerroot;
 
 import android.os.Build;
+import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.text.TextUtils;
 import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -17,8 +21,12 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.BufferedWriter;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -37,7 +45,8 @@ public class UserService extends IUserService.Stub {
     private static final String TAG = "TimerRootService";
 
     private static final String BIN = "/data/local/tmp/timer";
-    private static final String LOG = "/data/local/tmp/timer.log";
+    /** The exploit's own output; also read by LogBundle for the issue zip. */
+    static final String LOG = "/data/local/tmp/timer.log";
     /**
      * Full stdout/stderr of the foreground `shell` stage. `openRoot()` only
      * returns the text, and the app keeps the last 400 chars of it in the
@@ -46,19 +55,76 @@ public class UserService extends IUserService.Stub {
      * data). This file is world-readable and survives the run.
      */
     static final String SHELL_LOG = "/data/local/tmp/timer-shell.log";
-    private static final String SOFT_RESTART_LOG = "/data/local/tmp/soft_restart.log";
+    /**
+     * Pid of the detached `timer fake` stage, written by the inner shell
+     * right before it execs the binary. Kept outside the log so the app can
+     * tell "still racing" from "refused the profile and exited": the stage
+     * parks on every path that reaches the plant, so an exit is an abort.
+     */
+    private static final String STAGE_PID = "/data/local/tmp/timer-stage.pid";
+    static final String SOFT_RESTART_LOG = "/data/local/tmp/soft_restart.log";
+    /** Written by keepPermissive(); one of the files in the issue bundle. */
+    static final String KSU_ENFORCE_LOG = "/data/local/tmp/ksu_enforce.log";
     private static final String CONF_DIR = "/data/local/tmp/timer-conf";
     /** Samsung-only profiles, selected when Samsung mode is enabled. */
-    private static final String SAMSUNG_CONF_SUBDIR = "samsung";
+    static final String SAMSUNG_CONF_SUBDIR = "samsung";
     /** Profiles for "dirty" kernel builds need an extra identity check. */
     private static final String DIRTY_CONF_SUBDIR = "dirty";
+    /**
+     * Profiles pushed by the app live here, next to the APK-published set.
+     * install() wipes {@link #CONF_DIR} and republishes the assets, so this
+     * directory must stay outside it to survive an app update; the app keeps
+     * the authoritative copy in its own private storage and re-pushes on
+     * demand, but nothing is lost if it does not.
+     */
+    static final String PUSHED_CONF_SUBDIR = "pushed";
+    private static final String PUSHED_CONF_DIR = CONF_DIR + "-" + PUSHED_CONF_SUBDIR;
+
+    static {
+        /*
+         * install() wipes CONF_DIR and its contents, so a pushed profile must
+         * live outside that tree. The check is by path component, not prefix:
+         * "timer-conf-pushed" is a sibling, and a name that merely started with
+         * the same characters would still be a separate directory.
+         */
+        String base = new File(CONF_DIR).getPath() + "/";
+        if (new File(PUSHED_CONF_DIR).getPath().startsWith(base)) {
+            throw new IllegalStateException("pushed profiles must stay outside "
+                    + CONF_DIR + ": " + PUSHED_CONF_DIR);
+        }
+    }
+    /**
+     * A profile is a few KiB of key/value text; the largest shipped one is
+     * about 6 KiB. Anything larger is refused here and by {@link
+     * ImportedProfile}, so a file accepted by the app is one this service will
+     * stage rather than "import successfully" and then fail to push.
+     */
+    static final int MAX_CONF_BYTES = 16384;
     /** Staged diabl0w/KernelSU ksud bundled in the APK for the Samsung chain. */
     private static final String SAMSUNG_ASSET = "assets/samsung/libksud.so";
     private static final String WORK_DIR = "/data/local/tmp/w";
     private static final String KSUD = WORK_DIR + "/ksud";
     private static final String SU_CMD = "/data/local/tmp/timer-root-cmd.sh";
+    /**
+     * Rolling store of previously installed binaries. Every replacement first
+     * snapshots the copy being replaced, so a faulty update can be undone
+     * without a PC. Byte-identical copies are never duplicated, and only the
+     * newest {@link #MAX_BACKUPS} distinct binaries are kept.
+     */
+    private static final String BACKUP_DIR = "/data/local/tmp/timer-backups";
+    private static final int MAX_BACKUPS = 10;
+    private static final String BACKUP_PREFIX = "timer-";
+    private static final String BACKUP_SUFFIX = ".bin";
+    /** Literal the binary embeds in read-only data; also the recovered target. */
+    private static final String TIMER_TARGET = "target=lynx";
     /** Literal the Samsung-capable binary embeds in read-only data. */
     private static final String SAMSUNG_MARKER = "TIMER_SAMSUNG=1";
+    /**
+     * Literal a binary that understands --force embeds in read-only data. A
+     * binary without it would read the flag as an unknown mode, so the flag is
+     * only passed after this scan succeeds.
+     */
+    private static final String FORCE_MARKER = "TIMER_FORCE=1";
     /**
      * App &lt;-&gt; timer interface version. Must match APP_PROTOCOL in
      * p7a/timer_p7a.c. The binary refuses to run when this is missing, which
@@ -70,6 +136,20 @@ public class UserService extends IUserService.Stub {
 
     /** Set by the app through {@link #setSamsungMode(boolean)}. */
     private static volatile int samsungOverride = -1;
+    /**
+     * Profile pinned by the user in the app, as a path relative to
+     * {@link #CONF_DIR} ("dirty/x.conf", "samsung/y.conf", "z.conf"), or null
+     * for automatic selection. Passed over the binder because the shell user
+     * service cannot read the app's preferences. A manual pick overrides the
+     * mode and the device checks: the profile decides the endgame and any
+     * mismatch is logged, not refused.
+     */
+    private static volatile String profileOverride;
+    /**
+     * The override note produced by the last successful selection, written
+     * into the debug log by captureDebugLog() after it truncates the file.
+     */
+    private static volatile String pendingOverrideNote;
     private static android.content.Context serviceContext;
 
     private Process rootProcess;
@@ -81,6 +161,14 @@ public class UserService extends IUserService.Stub {
     private volatile int binaryProtocol = -1;
     /** Cached Samsung-marker probe result. */
     private volatile int binarySamsung = -1;
+    /** Cached force-marker probe result: -1 unknown, 0 absent, 1 present. */
+    private volatile int binaryForce = -1;
+    /**
+     * Set by the app through {@link #setForceProfile(boolean)}: pass --force
+     * so a profile mismatch is logged instead of refused. Only reaches the
+     * binary when it carries {@link #FORCE_MARKER}.
+     */
+    private volatile boolean forceProfile;
     /**
      * Set when a probe could not read /data/local/tmp/timer at all. Such a
      * probe says nothing about the binary, so the installer must keep it
@@ -117,7 +205,38 @@ public class UserService extends IUserService.Stub {
         Log.i(TAG, "samsung mode=" + enabled);
     }
 
+    /**
+     * Asks a run to pass --force. The flag is only handed to a binary whose
+     * marker scan found {@link #FORCE_MARKER}; an older binary would parse it
+     * as a mode name and run a legacy plant, so this stays a request rather
+     * than a promise.
+     */
+    @Override
+    public void setForceProfile(boolean enabled) {
+        forceProfile = enabled;
+        Log.i(TAG, "force profile=" + enabled);
+    }
+
+    /**
+     * The endgame the service will actually run, which is not always the mode
+     * stored in the app: a pinned profile wins over it. A Samsung conf needs
+     * {@code --samsung} whatever the toggle says, and a generic conf forbids
+     * it, so the profile itself is the last word. A pin that names a missing
+     * file does not change the mode; the run falls back to automatic.
+     */
     private boolean samsungMode() {
+        String pinned = profileOverride;
+        if (!TextUtils.isEmpty(pinned)) {
+            File conf = resolveProfile(pinned);
+            if (conf.isFile()) {
+                return ProfileRules.isSamsungProfile(readConfFields(conf));
+            }
+        }
+        return configuredSamsungMode();
+    }
+
+    /** The mode the app sent, ignoring any pinned profile. */
+    private boolean configuredSamsungMode() {
         if (samsungOverride >= 0) {
             return samsungOverride == 1;
         }
@@ -125,6 +244,158 @@ public class UserService extends IUserService.Stub {
         // hardware is the safe automatic choice.
         return "samsung".equalsIgnoreCase(Build.MANUFACTURER)
                 || "samsung".equalsIgnoreCase(Build.BRAND);
+    }
+
+    /**
+     * Records the profile the user picked in the app, or clears the pin when
+     * {@code name} is null/empty. The name is a path relative to
+     * {@link #CONF_DIR}; anything absolute or containing ".." is refused so a
+     * stale or hostile caller cannot point the exploit at an arbitrary file.
+     */
+    @Override
+    public void setProfileOverride(String name) {
+        if (name == null || name.trim().isEmpty()) {
+            profileOverride = null;
+            Log.i(TAG, "profile override cleared");
+            return;
+        }
+        String clean = name.trim();
+        String problem = profileNameProblem(clean);
+        if (problem != null) {
+            Log.w(TAG, "refusing profile override " + clean + ": " + problem);
+            return;
+        }
+        profileOverride = clean;
+        Log.i(TAG, "profile override=" + clean);
+    }
+
+    /** Why {@code name} is not a usable conf path, or null when it is. */
+    private static String profileNameProblem(String name) {
+        if (name.startsWith("/") || name.indexOf('\0') >= 0) {
+            return "absolute path";
+        }
+        if (name.contains("..")) {
+            return "parent reference";
+        }
+        if (!name.endsWith(".conf")) {
+            return "not a .conf file";
+        }
+        return null;
+    }
+
+    /**
+     * Stages a profile supplied by the app: validates it exactly as the
+     * binary would, then writes it into {@link #PUSHED_CONF_DIR} under
+     * {@code name}. The file name is flattened to its last path component so
+     * a caller cannot pick the subdirectory it lands in.
+     */
+    @Override
+    public String pushProfile(String name, String text) {
+        String rel = pushedProfileName(name);
+        if (rel == null) {
+            return "refused: not a usable profile name";
+        }
+        if (text == null || text.trim().isEmpty()) {
+            return "refused: empty profile";
+        }
+        if (text.indexOf('\0') >= 0) {
+            return "refused: profile contains a NUL byte";
+        }
+        /* Measured as bytes, which is what the app checks and what is written. */
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_CONF_BYTES) {
+            return "refused: profile is larger than " + MAX_CONF_BYTES + " bytes";
+        }
+        String invalid = ProfileRules.validate(ProfileRules.fieldsFromText(text));
+        if (invalid != null) {
+            return "refused: " + invalid;
+        }
+        File dir = new File(PUSHED_CONF_DIR);
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            return "refused: cannot create " + PUSHED_CONF_DIR;
+        }
+        File dst = new File(dir, rel);
+        File tmp = new File(dir, rel + ".new");
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(bytes);
+            }
+            Os.chmod(tmp.getAbsolutePath(), 0644);
+            // Rename over the old copy: an exploit that is running may still
+            // have the previous profile open.
+            Os.rename(tmp.getAbsolutePath(), dst.getAbsolutePath());
+        } catch (Throwable t) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            Log.w(TAG, "cannot stage profile " + rel + ": " + t);
+            return "refused: cannot write the profile (" + t + ")";
+        }
+        Log.i(TAG, "staged profile " + dst);
+        return pushedPrefix() + rel;
+    }
+
+    /** Removes a staged profile; a missing file is not an error. */
+    @Override
+    public String removeProfile(String name) {
+        String rel = pushedProfileName(name);
+        if (rel == null) {
+            return "refused: not a usable profile name";
+        }
+        File file = new File(PUSHED_CONF_DIR, rel);
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
+        Log.i(TAG, "removed staged profile " + file);
+        return "removed " + pushedPrefix() + rel;
+    }
+
+    /**
+     * The name a pushed profile is stored under: its last path component,
+     * restricted to a plain file name. Keeping pushes in one flat directory
+     * means a name can never escape it, so ".." is rejected rather than
+     * resolved.
+     */
+    private static String pushedProfileName(String name) {
+        if (name == null) {
+            return null;
+        }
+        String clean = name.trim();
+        int slash = clean.lastIndexOf('/');
+        if (slash >= 0) {
+            clean = clean.substring(slash + 1);
+        }
+        if (clean.isEmpty() || clean.startsWith(".") || clean.indexOf('\0') >= 0) {
+            return null;
+        }
+        if (!clean.endsWith(".conf")) {
+            return null;
+        }
+        for (int i = 0; i < clean.length(); i++) {
+            char c = clean.charAt(i);
+            if (!(Character.isLetterOrDigit(c) || c == '.' || c == '-'
+                    || c == '_' || c == '+')) {
+                return null;
+            }
+        }
+        return clean;
+    }
+
+    /** The conf-relative directory pushed profiles are reported under. */
+    private static String pushedPrefix() {
+        return PUSHED_CONF_SUBDIR + "/";
+    }
+
+    /**
+     * Maps a conf-relative profile name to its file. "pushed/x.conf" is the
+     * app's own import area; everything else is the APK-published tree. Any
+     * other name is resolved inside {@link #CONF_DIR}, and
+     * {@link #profileNameProblem} has already rejected ".." and absolute
+     * paths before a pin is stored.
+     */
+    private static File resolveProfile(String name) {
+        if (name.startsWith(pushedPrefix())) {
+            return new File(PUSHED_CONF_DIR, name.substring(pushedPrefix().length()));
+        }
+        return new File(CONF_DIR, name);
     }
 
     /**
@@ -225,6 +496,10 @@ public class UserService extends IUserService.Stub {
                         out.write(buf, 0, n);
                     }
                 }
+                // Keep the copy being replaced before it is gone. Install is
+                // idempotent when the content is identical, so the snapshot
+                // helper skips duplicates.
+                snapshotCurrent("bundled install");
                 // The old binary may still be mapped by a parked process; rename
                 // over it instead of writing in place (ETXTBSY).
                 Process move = Runtime.getRuntime().exec(new String[]{"/system/bin/sh",
@@ -237,6 +512,7 @@ public class UserService extends IUserService.Stub {
                 // A replaced binary must be re-identified before the next run.
                 binaryProtocol = -1;
                 binarySamsung = -1;
+                binaryForce = -1;
                 binaryProbeError = false;
 
                 // Per-kernel profiles. Wipe the directory first: a stale
@@ -385,6 +661,21 @@ public class UserService extends IUserService.Stub {
                     out.write(buf, 0, n);
                 }
             }
+            /*
+             * A repeated download (or a beta refresh against an unchanged
+             * asset) must not churn the backup list or replace a working
+             * binary. Compare the bytes first and keep the installed copy.
+             */
+            String nextSha = sha256Hex(new File(tmp));
+            String currentSha = sha256Hex(new File(BIN));
+            if (nextSha != null && nextSha.equals(currentSha)) {
+                //noinspection ResultOfMethodCallIgnored
+                new File(tmp).delete();
+                return "installed " + new File(BIN).length() + " bytes"
+                        + " unchanged (sha256 " + nextSha + ", uid="
+                        + android.system.Os.getuid() + ")";
+            }
+            snapshotCurrent("downloaded install");
             Process move = Runtime.getRuntime().exec(new String[]{"/system/bin/sh",
                     "-c", "chmod 755 " + tmp + " && mv -f " + tmp + " " + BIN
                             + " && sync"});
@@ -395,11 +686,291 @@ public class UserService extends IUserService.Stub {
             // A freshly installed binary must be re-probed before use.
             binaryProtocol = -1;
             binarySamsung = -1;
+            binaryForce = -1;
             binaryProbeError = false;
             return "installed " + new File(BIN).length() + " bytes (uid="
                     + android.system.Os.getuid() + ")";
         } catch (Throwable t) {
             return "install failed: " + t;
+        }
+    }
+
+    /** Current binary identity, for the app's smart update checks. */
+    @Override
+    public String binaryInfo() {
+        JSONObject root = new JSONObject();
+        try {
+            File bin = new File(BIN);
+            root.put("present", bin.isFile());
+            if (bin.isFile()) {
+                root.put("bytes", bin.length());
+                String sha = sha256Hex(bin);
+                if (sha != null) {
+                    root.put("sha256", sha);
+                }
+            }
+            root.put("backups", backupFiles().length);
+        } catch (Throwable t) {
+            return "{\"error\":\"" + t + "\"}";
+        }
+        return root.toString();
+    }
+
+    /** Saved binaries, newest first, as JSON for the Settings list. */
+    @Override
+    public String listBackups() {
+        JSONObject root = new JSONObject();
+        try {
+            File bin = new File(BIN);
+            root.put("present", bin.isFile());
+            if (bin.isFile()) {
+                root.put("bytes", bin.length());
+                String sha = sha256Hex(bin);
+                if (sha != null) {
+                    root.put("sha256", sha);
+                }
+            }
+            JSONArray arr = new JSONArray();
+            for (File f : backupFiles()) {
+                JSONObject item = new JSONObject();
+                String sha = backupSha(f);
+                item.put("id", f.getName());
+                item.put("time", backupTime(f));
+                item.put("bytes", f.length());
+                if (sha != null) {
+                    item.put("sha256", sha);
+                }
+                arr.put(item);
+            }
+            root.put("backups", arr);
+        } catch (Throwable t) {
+            return "{\"error\":\"" + t + "\"}";
+        }
+        return root.toString();
+    }
+
+    /**
+     * Installs one saved binary. The current copy is snapshotted first, so
+     * restoring is itself reversible. A backup is only accepted when it
+     * speaks this app's protocol and targets this exploit; in Samsung mode it
+     * must also carry the Samsung endgame marker.
+     */
+    @Override
+    public String restoreBackup(String id) {
+        File backup = null;
+        if (id != null) {
+            for (File f : backupFiles()) {
+                if (f.getName().equals(id)) {
+                    backup = f;
+                    break;
+                }
+            }
+        }
+        if (backup == null || !backup.isFile()) {
+            return "restore failed: unknown backup";
+        }
+        if (!fileHasMarker(backup, "TIMER_PROTOCOL=" + APP_PROTOCOL)) {
+            return "restore failed: backup does not speak protocol " + APP_PROTOCOL;
+        }
+        if (!fileHasMarker(backup, TIMER_TARGET)) {
+            return "restore failed: backup does not target this exploit";
+        }
+        if (samsungMode() && !fileHasMarker(backup, SAMSUNG_MARKER)) {
+            return "restore failed: backup has no Samsung support";
+        }
+        String tmp = BIN + ".new";
+        try {
+            try (InputStream in = new FileInputStream(backup);
+                 FileOutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+            }
+            snapshotCurrent("before restore");
+            Process move = Runtime.getRuntime().exec(new String[]{"/system/bin/sh",
+                    "-c", "chmod 755 " + tmp + " && mv -f " + tmp + " " + BIN
+                            + " && sync"});
+            int rc = move.waitFor();
+            if (rc != 0) {
+                return "restore failed: mv rc=" + rc;
+            }
+            binaryProtocol = -1;
+            binarySamsung = -1;
+            binaryForce = -1;
+            binaryProbeError = false;
+            String sha = backupSha(backup);
+            return "restored " + new File(BIN).length() + " bytes sha256 "
+                    + sha + " from " + backup.getName()
+                    + " (uid=" + Os.getuid() + ")";
+        } catch (Throwable t) {
+            //noinspection ResultOfMethodCallIgnored
+            new File(tmp).delete();
+            return "restore failed: " + t;
+        }
+    }
+
+    /**
+     * Copies {@link #BIN} into the rolling backup store. Skipped when the
+     * exact binary is already saved, so repeated installs of one build cannot
+     * push the other saved copies out of the ten slots.
+     */
+    private static void snapshotCurrent(String reason) {
+        try {
+            File bin = new File(BIN);
+            if (!bin.isFile()) {
+                return;
+            }
+            String sha = sha256Hex(bin);
+            if (sha == null) {
+                return;
+            }
+            for (File saved : backupFiles()) {
+                if (sha.equals(backupSha(saved))) {
+                    Log.i(TAG, "binary backup already holds sha256 " + sha
+                            + " (" + reason + ")");
+                    return;
+                }
+            }
+            File dir = new File(BACKUP_DIR);
+            if (!dir.isDirectory() && !dir.mkdirs()) {
+                Log.w(TAG, "cannot create " + BACKUP_DIR);
+                return;
+            }
+            long stamp = System.currentTimeMillis();
+            File dest;
+            do {
+                String name = String.format(Locale.US, "%s%013d-%s%s",
+                        BACKUP_PREFIX, stamp, sha, BACKUP_SUFFIX);
+                dest = new File(dir, name);
+                stamp++;
+            } while (dest.exists());
+            File tmp = new File(dest.getPath() + ".part");
+            try (InputStream in = new FileInputStream(bin);
+                 FileOutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+            }
+            Os.chmod(tmp.getAbsolutePath(), 0755);
+            Os.rename(tmp.getAbsolutePath(), dest.getAbsolutePath());
+            Log.i(TAG, "saved binary backup " + dest.getName() + " (" + reason + ")");
+            pruneBackups();
+        } catch (Throwable t) {
+            Log.w(TAG, "binary backup failed: " + t);
+        }
+    }
+
+    private static void pruneBackups() {
+        File[] files = backupFiles();
+        for (int i = MAX_BACKUPS; i < files.length; i++) {
+            if (files[i].delete()) {
+                Log.i(TAG, "removed old binary backup " + files[i].getName());
+            }
+        }
+    }
+
+    /** Saved binaries, newest first. */
+    private static File[] backupFiles() {
+        File dir = new File(BACKUP_DIR);
+        File[] files = dir.listFiles((d, name) -> name.startsWith(BACKUP_PREFIX)
+                && name.endsWith(BACKUP_SUFFIX));
+        if (files == null || files.length == 0) {
+            return new File[0];
+        }
+        ArrayList<File> out = new ArrayList<>();
+        for (File f : files) {
+            if (f.isFile() && backupSha(f) != null) {
+                out.add(f);
+            }
+        }
+        File[] sorted = out.toArray(new File[0]);
+        Arrays.sort(sorted, (a, b) -> b.getName().compareTo(a.getName()));
+        return sorted;
+    }
+
+    /** Full sha256 encoded in a backup name, or null for a foreign file. */
+    private static String backupSha(File file) {
+        String name = file.getName();
+        if (!name.startsWith(BACKUP_PREFIX) || !name.endsWith(BACKUP_SUFFIX)) {
+            return null;
+        }
+        String core = name.substring(BACKUP_PREFIX.length(),
+                name.length() - BACKUP_SUFFIX.length());
+        int dash = core.indexOf('-');
+        if (dash <= 0 || core.length() - dash - 1 != 64) {
+            return null;
+        }
+        String sha = core.substring(dash + 1).toLowerCase(Locale.US);
+        for (int i = 0; i < sha.length(); i++) {
+            char c = sha.charAt(i);
+            if ((c < '0' || c > '9') && (c < 'a' || c > 'f')) {
+                return null;
+            }
+        }
+        return sha;
+    }
+
+    private static long backupTime(File file) {
+        String name = file.getName();
+        if (name.startsWith(BACKUP_PREFIX)) {
+            String core = name.substring(BACKUP_PREFIX.length());
+            int dash = core.indexOf('-');
+            if (dash > 0) {
+                try {
+                    return Long.parseLong(core.substring(0, dash));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return file.lastModified();
+    }
+
+    /** Streams a file looking for a literal ASCII marker. */
+    private static boolean fileHasMarker(File file, String marker) {
+        byte[] want = marker.getBytes(StandardCharsets.US_ASCII);
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[1 << 16];
+            int keep = Math.max(0, want.length - 1);
+            int carry = 0;
+            int n;
+            while ((n = in.read(buf, carry, buf.length - carry)) > 0) {
+                int len = carry + n;
+                if (indexOf(buf, len, want) >= 0) {
+                    return true;
+                }
+                carry = Math.min(keep, len);
+                System.arraycopy(buf, len - carry, buf, 0, carry);
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static String sha256Hex(File file) {
+        if (file == null || !file.isFile()) {
+            return null;
+        }
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (InputStream in = new FileInputStream(file)) {
+                byte[] buf = new byte[1 << 16];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    digest.update(buf, 0, n);
+                }
+            }
+            StringBuilder sb = new StringBuilder(64);
+            for (byte b : digest.digest()) {
+                sb.append(String.format(Locale.US, "%02x", b & 0xff));
+            }
+            return sb.toString();
+        } catch (Throwable t) {
+            Log.w(TAG, "cannot hash " + file + ": " + t);
+            return null;
         }
     }
 
@@ -491,6 +1062,37 @@ public class UserService extends IUserService.Stub {
         return binarySamsung == 1;
     }
 
+    /**
+     * True when the installed timer understands --force. Same byte-scan as the
+     * Samsung marker: no marker means the flag would be read as a mode name, so
+     * it is left off and the run behaves exactly as before this setting existed.
+     */
+    private boolean binaryHasForceMarker() {
+        if (binaryForce >= 0) {
+            return binaryForce == 1;
+        }
+        binaryForce = 0;
+        byte[] want = FORCE_MARKER.getBytes(StandardCharsets.US_ASCII);
+        try (InputStream in = new FileInputStream(BIN)) {
+            byte[] buf = new byte[1 << 16];
+            int keep = want.length - 1;
+            int carry = 0;
+            int n;
+            while ((n = in.read(buf, carry, buf.length - carry)) > 0) {
+                int len = carry + n;
+                if (indexOf(buf, len, want) >= 0) {
+                    binaryForce = 1;
+                    break;
+                }
+                carry = Math.min(keep, len);
+                System.arraycopy(buf, len - carry, buf, 0, carry);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "force marker probe failed: " + t);
+        }
+        return binaryForce == 1;
+    }
+
     /** Plain substring search over the first {@code len} bytes of a buffer. */
     private static int indexOf(byte[] hay, int len, byte[] needle) {
         int last = len - needle.length;
@@ -515,10 +1117,11 @@ public class UserService extends IUserService.Stub {
     }
 
     /**
-     * Returns "--conf &lt;path&gt;" for the profile that applies to this
-     * device, or null when none matches.
+     * Returns the argument that names the profile for the run, or null when
+     * none applies.
      *
-     * Two tiers:
+     * A profile the user pinned wins when the binary would accept it;
+     * otherwise {@link #findAutomatic} decides:
      *  - confs directly under CONF_DIR match on {@code release == uname -r}
      *    (and, when present, {@code page_size}) alone. Stock GKI release
      *    strings are unique enough.
@@ -541,87 +1144,149 @@ public class UserService extends IUserService.Stub {
             return null;
         }
 
-        File dir = new File(CONF_DIR);
-        if (samsung) {
+        /*
+         * A profile the user picked wins over automatic selection and over
+         * the mode: the pick is a deliberate override for a kernel that cannot
+         * be identified, or for trying a profile the automatic rules would
+         * never choose. The profile's own samsung_mode decides the endgame,
+         * and every difference is logged rather than refused. The binary
+         * still enforces the release and page size, so a profile that cannot
+         * load fails there.
+         */
+        String pinned = profileOverride;
+        pendingOverrideNote = null;
+        if (!TextUtils.isEmpty(pinned)) {
+            File conf = resolveProfile(pinned);
+            String problem = ProfileRules.pinnedProblem(conf.isFile());
+            if (problem == null) {
+                Map<String, String> fields = readConfFields(conf);
+                boolean pinSamsung = ProfileRules.isSamsungProfile(fields);
+                // Compare against the stored mode, not the pin-derived one,
+                // or a pin can never disagree with itself.
+                logOverrideUse(conf, fields, release, pageSize,
+                        configuredSamsungMode());
+                return confArgFor(conf, pinSamsung);
+            }
+            Log.w(TAG, "ignoring profile override " + pinned + ": " + problem);
             /*
-             * Samsung mode has its own profile set.  Never fall back to the
-             * generic directory here: those profiles lack the DEFEX address
-             * and the binary would reject --samsung anyway.
+             * The run falls back to automatic selection, so the profile in the
+             * debug log would be the fallback with no hint that the pin was
+             * dropped. Note it here; captureDebugLog() writes it out.
              */
-            File samsungDir = new File(dir, SAMSUNG_CONF_SUBDIR);
-            File releaseOnly = null;
-            for (File f : listConfFiles(samsungDir)) {
-                if (!confMatches(f, release, pageSize)) {
-                    continue;
-                }
-                Map<String, String> fields = readConfFields(f);
-                if (!"1".equals(fields.get("samsung_mode"))) {
-                    Log.w(TAG, "skipping Samsung conf without samsung_mode=1: " + f);
-                    continue;
-                }
-                /*
-                 * Several 6.1.162 Exynos models share one uname -r, so the
-                 * release string alone cannot pick between their profiles.
-                 * A conf that pins device_model is only valid for that model;
-                 * an unpinned conf stays as the fallback, preserving the
-                 * behaviour of the older single-profile Samsung builds.
-                 */
-                if (!TextUtils.isEmpty(fields.get("device_model"))) {
-                    if (!deviceIdentityMatches(f)) {
-                        Log.w(TAG, "skipping Samsung conf " + f
-                                + ": device identity mismatch");
-                        continue;
-                    }
-                    Log.i(TAG, "using Samsung conf " + f);
-                    return samsungConfArg(f);
-                }
-                if (releaseOnly == null) {
-                    releaseOnly = f;
-                }
-            }
-            if (releaseOnly != null) {
-                Log.i(TAG, "using Samsung conf " + releaseOnly);
-                return samsungConfArg(releaseOnly);
-            }
-            Log.w(TAG, "no Samsung conf matched uname -r = " + release
+            pendingOverrideNote = "profile override " + pinned + " ignored: " + problem;
+        }
+
+        File conf = findAutomatic(release, pageSize, samsung);
+        if (conf == null) {
+            Log.w(TAG, "no " + (samsung ? "Samsung " : "")
+                    + "conf matched uname -r = " + release
                     + ", page size = " + pageSize);
             return null;
         }
+        Log.i(TAG, "using conf " + conf);
+        return confArgFor(conf, samsung);
+    }
 
-        for (File f : listConfFiles(dir)) {
-            if (!confMatches(f, release, pageSize)) {
-                continue;
-            }
-            if ("1".equals(readConfFields(f).get("samsung_mode"))) {
-                // Never run a Samsung profile without the DEFEX endgame.
-                Log.w(TAG, "skipping Samsung conf in generic mode: " + f);
-                continue;
-            }
-            Log.i(TAG, "using conf " + f);
-            return "--conf " + f.getAbsolutePath()
-                    + " --protocol " + APP_PROTOCOL;
-        }
+    /** The run arguments for one conf, Samsung or generic. */
+    private static String confArgFor(File conf, boolean samsung) {
+        return samsung
+                ? samsungConfArg(conf)
+                : "--conf " + conf.getAbsolutePath() + " --protocol " + APP_PROTOCOL;
+    }
 
-        File dirtyDir = new File(dir, DIRTY_CONF_SUBDIR);
-        for (File f : listConfFiles(dirtyDir)) {
-            if (!confMatches(f, release, pageSize)) {
-                continue;
+    /**
+     * The profile automatic selection picks, or null when none matches.
+     *
+     * This is the single definition of automatic selection: confArg() runs
+     * with it, and {@link #listProfiles()} marks the same file as the
+     * picker's "automatic" entry, so the list can never disagree with what a
+     * run actually uses.
+     *
+     * The scan order is the rank order. In Samsung mode an identity-pinned
+     * profile beats the unpinned fallback, because several 6.1.162 Exynos
+     * models share a release prefix. In generic mode the top-level directory
+     * is tried before dirty/, so a generic profile wins over a dirty one that
+     * also matches; a dirty profile must match its identity pin, which is
+     * what {@link ProfileRules#matchRank} enforces.
+     */
+    private static File findAutomatic(String release, long pageSize, boolean samsung) {
+        /*
+         * The scan order is the preference order between differently ranked
+         * matches: the directory a conf lives in is what makes it generic,
+         * dirty or Samsung, and the picker labels it the same way.
+         */
+        String[][] dirs = samsung
+                ? new String[][]{{SAMSUNG_CONF_SUBDIR, "samsung"}}
+                : new String[][]{{"", "generic"}, {DIRTY_CONF_SUBDIR, "dirty"}};
+        File best = null;
+        int bestRank = Integer.MAX_VALUE;
+        for (String[] entry : dirs) {
+            File dir = entry[0].isEmpty()
+                    ? new File(CONF_DIR) : new File(CONF_DIR, entry[0]);
+            for (File f : listConfFiles(dir)) {
+                int rank = ProfileRules.matchRank(readConfFields(f), entry[1],
+                        release, pageSize, samsung, Build.MODEL,
+                        Build.VERSION.RELEASE, Build.VERSION.SDK_INT);
+                if (rank == ProfileRules.RANK_NONE) {
+                    continue;
+                }
+                /*
+                 * A lower rank wins; on a tie the first file in name order
+                 * wins, which is the order listConfFiles() returns and keeps
+                 * the choice stable across devices and reinstalls.
+                 */
+                if (rank < bestRank) {
+                    best = f;
+                    bestRank = rank;
+                }
             }
-            if ("1".equals(readConfFields(f).get("samsung_mode"))) {
-                Log.w(TAG, "skipping Samsung conf in generic mode: " + f);
-                continue;
-            }
-            if (!deviceIdentityMatches(f)) {
-                Log.w(TAG, "skipping dirty conf " + f + ": device identity mismatch");
-                continue;
-            }
-            Log.i(TAG, "using dirty conf " + f);
-            return "--conf " + f.getAbsolutePath()
-                    + " --protocol " + APP_PROTOCOL;
         }
-        Log.w(TAG, "no conf matched uname -r = " + release
-                + ", page size = " + pageSize);
-        return null;
+        return best;
+    }
+
+    /**
+     * A conf's name relative to {@link #CONF_DIR}, which is what a pin stores
+     * and what the picker's `automatic` marker compares: "dirty/x.conf",
+     * "samsung/y.conf" or "z.conf".
+     */
+    private static String relativeConfName(File conf) {
+        String pushedBase = PUSHED_CONF_DIR + "/";
+        if (conf.getPath().startsWith(pushedBase)) {
+            return pushedPrefix() + conf.getPath().substring(pushedBase.length());
+        }
+        String base = CONF_DIR + "/";
+        String path = conf.getPath();
+        return path.startsWith(base) ? path.substring(base.length()) : conf.getName();
+    }
+
+    /**
+     * Records how a pinned profile differs from the configured mode and the
+     * device. Nothing here refuses the pin; the profile is used as chosen and
+     * the note lands in the debug log so a failed run can be explained.
+     */
+    private static void logOverrideUse(File conf, Map<String, String> fields,
+                                       String release, long pageSize,
+                                       boolean samsung) {
+        StringBuilder line = new StringBuilder("profile override: ")
+                .append(conf.getAbsolutePath())
+                .append(" (mode=").append(samsung ? "samsung" : "generic")
+                .append(", profile=")
+                .append(ProfileRules.isSamsungProfile(fields)
+                        ? "samsung" : "generic")
+                .append(", running=").append(release)
+                .append(", pagesize=").append(pageSize).append(')');
+        List<String> notes = ProfileRules.pinnedMismatches(fields, samsung,
+                release, pageSize, Build.MODEL, Build.VERSION.RELEASE,
+                Build.VERSION.SDK_INT);
+        if (!notes.isEmpty()) {
+            line.append(" override=").append(TextUtils.join("; ", notes));
+        }
+        Log.i(TAG, line.toString());
+        /*
+         * The probe truncates the debug log after selection runs, so the text
+         * is held here and written by captureDebugLog() once the log exists.
+         */
+        pendingOverrideNote = line.toString();
     }
 
     /** The `--conf ... --samsung` argument for a matched Samsung profile. */
@@ -642,85 +1307,137 @@ public class UserService extends IUserService.Stub {
                 out.add(f);
             }
         }
+        /*
+         * Directory order is filesystem-dependent, and the picker marks the
+         * first matching profile as the automatic one, so the list is sorted
+         * to keep that answer stable across devices and reinstalls.
+         */
+        out.sort((a, b) -> a.getName().compareTo(b.getName()));
         return out.toArray(new File[0]);
     }
 
-    private static boolean confMatches(File conf, String release, long pageSize) {
-        Map<String, String> fields = readConfFields(conf);
-        String wantRelease = fields.get("release");
-        /*
-         * Samsung profiles use release_prefix: the firmware appends its own
-         * build suffix, so an exact release string would stop matching after
-         * every OTA.  Generic profiles keep the exact-release behaviour.
-         */
-        if (!releaseMatches(wantRelease, release)
-                && !releasePrefixMatches(fields.get("release_prefix"), release)) {
-            return false;
-        }
-        String wantPage = fields.get("page_size");
-        if (TextUtils.isEmpty(wantPage)) {
-            return true;
-        }
+    /**
+     * The published profiles as JSON, newest information the app has to work
+     * with when the picker opens. Everything here is read from the conf files
+     * themselves, so a profile is described by the same fields the binary
+     * will enforce: the release it matches, its page size, the identity pins
+     * and whether it is a Samsung profile.
+     *
+     * Only fields already used for selection are reported. A conf is a key/
+     * value file with comments; unknown keys are ignored, so this never
+     * rejects a profile the exploit would accept.
+     */
+    @Override
+    public String listProfiles() {
+        String release;
+        long pageSize;
         try {
-            return Long.decode(wantPage) == pageSize;
-        } catch (NumberFormatException e) {
-            return false;
+            release = Os.uname().release;
+            pageSize = Os.sysconf(OsConstants._SC_PAGESIZE);
+        } catch (Throwable t) {
+            release = "unknown";
+            pageSize = 0;
         }
-    }
-
-    /** A kernel release may or may not carry the "-4k" userspace suffix. */
-    private static boolean releaseMatches(String configured, String running) {
-        if (TextUtils.isEmpty(configured) || TextUtils.isEmpty(running)) {
-            return false;
+        JSONArray out = new JSONArray();
+        boolean samsung = samsungMode();
+        /*
+         * Ask the same routine the run uses, so the picker marks exactly the
+         * profile a run would take. Computing it by comparing each conf
+         * against the rules separately would let a tie pick a different file.
+         */
+        File automaticConf = findAutomatic(release, pageSize, samsung);
+        /*
+         * Identified by its conf-relative name ("dirty/x.conf"), not just the
+         * file name, so a name shared by two directories cannot mark both.
+         */
+        String automatic = automaticConf == null
+                ? null : relativeConfName(automaticConf);
+        File dir = new File(CONF_DIR);
+        addProfileJson(out, dir, "", "generic", automatic, release, pageSize);
+        addProfileJson(out, new File(dir, DIRTY_CONF_SUBDIR), DIRTY_CONF_SUBDIR + "/",
+                "dirty", automatic, release, pageSize);
+        addProfileJson(out, new File(dir, SAMSUNG_CONF_SUBDIR),
+                SAMSUNG_CONF_SUBDIR + "/", "samsung", automatic, release, pageSize);
+        addProfileJson(out, new File(PUSHED_CONF_DIR), pushedPrefix(),
+                "pushed", automatic, release, pageSize);
+        try {
+            JSONObject root = new JSONObject();
+            root.put("running_release", release);
+            root.put("running_page_size", pageSize);
+            root.put("device_model", Build.MODEL);
+            root.put("android_release", Build.VERSION.RELEASE);
+            root.put("sdk_int", Build.VERSION.SDK_INT);
+            root.put("override", profileOverride == null ? "" : profileOverride);
+            root.put("profiles", out);
+            return root.toString();
+        } catch (Throwable t) {
+            Log.w(TAG, "cannot render profiles: " + t);
+            return "{\"profiles\":[]}";
         }
-        if (configured.equals(running)) {
-            return true;
-        }
-        String a = configured.endsWith("-4k")
-                ? configured.substring(0, configured.length() - 3) : configured;
-        String b = running.endsWith("-4k")
-                ? running.substring(0, running.length() - 3) : running;
-        return a.equals(b);
     }
 
     /**
-     * Prefix match used by Samsung profiles.  The next character must be a
-     * '-' boundary (or the end), so "6.1.162-android14" cannot match
-     * "6.1.162-android140".  Mirrors release_prefix_matches() in the C side.
+     * Appends every conf in {@code dir} to {@code out} as one JSON object.
+     * {@code automatic} is the conf-relative name of the profile a run would
+     * pick, as decided by {@link #findAutomatic}, so the marker cannot drift
+     * from the run and two directories holding the same file name cannot both
+     * be marked.
      */
-    private static boolean releasePrefixMatches(String prefix, String running) {
-        if (TextUtils.isEmpty(prefix) || TextUtils.isEmpty(running)) {
-            return false;
+    private static void addProfileJson(JSONArray out, File dir, String prefix,
+                                       String kind, String automatic,
+                                       String runningRelease, long runningPageSize) {
+        for (File f : listConfFiles(dir)) {
+            Map<String, String> fields = readConfFields(f);
+            try {
+                JSONObject o = new JSONObject();
+                o.put("name", prefix + f.getName());
+                o.put("kind", kind);
+                String wantRelease = fields.get("release");
+                String prefixRelease = fields.get("release_prefix");
+                o.put("release", TextUtils.isEmpty(wantRelease)
+                        ? (prefixRelease == null ? "" : prefixRelease)
+                        : wantRelease);
+                o.put("release_prefix", prefixRelease == null ? "" : prefixRelease);
+                o.put("page_size", fields.get("page_size") == null
+                        ? "" : fields.get("page_size"));
+                o.put("device_model", fields.get("device_model") == null
+                        ? "" : fields.get("device_model"));
+                o.put("android_release", fields.get("android_release") == null
+                        ? "" : fields.get("android_release"));
+                o.put("sdk_int", fields.get("sdk_int") == null
+                        ? "" : fields.get("sdk_int"));
+                o.put("ksu_kmi", fields.get("ksu_kmi") == null
+                        ? "" : fields.get("ksu_kmi"));
+                o.put("label", confLabel(f));
+                /*
+                 * Reported from the conf itself rather than inferred from the
+                 * directory, because an imported profile can declare
+                 * samsung_mode wherever it is staged.
+                 */
+                o.put("samsung", ProfileRules.isSamsungProfile(fields));
+                /*
+                 * Whether the binary would accept this profile at all on the
+                 * running kernel. Reported rather than recomputed by the app so
+                 * there is one implementation of the release/page-size gate,
+                 * and the picker can say plainly that a pin cannot run.
+                 */
+                o.put("matches_kernel", ProfileRules.matchesKernel(fields,
+                        runningRelease, runningPageSize));
+                o.put("automatic", (prefix + f.getName()).equals(automatic));
+                out.put(o);
+            } catch (Throwable ignored) {
+            }
         }
-        if (!running.startsWith(prefix)) {
-            return false;
-        }
-        return running.length() == prefix.length()
-                || running.charAt(prefix.length()) == '-';
     }
 
     /**
-     * Identity gate for dirty confs. {@code device_model} and
-     * {@code android_release} are required; {@code sdk_int} is compared when
-     * present. A conf that omits a required field is rejected rather than
-     * trusted, so an incomplete profile can never be selected.
+     * The human-readable name of a profile. It comes from the conf's own
+     * "# Device:" comment, which is why every generated profile starts with
+     * one; a conf without it falls back to the file name so the picker still
+     * lists something usable.
      */
-    private static boolean deviceIdentityMatches(File conf) {
-        Map<String, String> fields = readConfFields(conf);
-        String wantModel = fields.get("device_model");
-        String wantRelease = fields.get("android_release");
-        String wantSdk = fields.get("sdk_int");
-        if (TextUtils.isEmpty(wantModel) || TextUtils.isEmpty(wantRelease)) {
-            return false;
-        }
-        if (!wantModel.equals(Build.MODEL)) {
-            return false;
-        }
-        if (!wantRelease.equals(Build.VERSION.RELEASE)) {
-            return false;
-        }
-        return TextUtils.isEmpty(wantSdk)
-                || wantSdk.equals(String.valueOf(Build.VERSION.SDK_INT));
+    private static String confLabel(File conf) {
+        return ProfileRules.label(conf);
     }
 
     /**
@@ -728,35 +1445,7 @@ public class UserService extends IUserService.Stub {
      * {@code //} comments stripped and surrounding quotes removed.
      */
     private static Map<String, String> readConfFields(File f) {
-        Map<String, String> out = new HashMap<>();
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(
-                new FileInputStream(f)))) {
-            String line;
-            while ((line = r.readLine()) != null) {
-                int hash = line.indexOf('#');
-                if (hash >= 0) {
-                    line = line.substring(0, hash);
-                }
-                int dsl = line.indexOf("//");
-                if (dsl >= 0) {
-                    line = line.substring(0, dsl);
-                }
-                int eq = line.indexOf('=');
-                if (eq < 0) {
-                    continue;
-                }
-                String key = line.substring(0, eq).trim();
-                String val = line.substring(eq + 1).trim();
-                if (val.length() >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
-                    val = val.substring(1, val.length() - 1);
-                }
-                if (!key.isEmpty() && !val.isEmpty()) {
-                    out.put(key, val);
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return out;
+        return ProfileRules.readFields(f);
     }
 
     /**
@@ -800,13 +1489,28 @@ public class UserService extends IUserService.Stub {
         if (conf == null) {
             String message = samsung
                     ? "no Samsung kernel conf matched uname -r = "
-                            + kernelRelease() + " (this profile targets"
-                            + " 6.1.162-android14-11; switch Samsung mode off"
-                            + " to use a generic profile)"
+                            + kernelRelease() + " (pick one under Settings ->"
+                            + " Kernel profile, or switch Samsung mode off)"
                     : "no kernel conf matched uname -r = "
                             + kernelRelease()
                             + " (install the app or press Prepare again)";
             return new ConfCheck(null, message, samsung);
+        }
+        /*
+         * --force goes on here, at the one place every run path takes its
+         * arguments from, so a forced run cannot happen on one entry point and
+         * not another. It is appended last so it never lands between a flag and
+         * its value.
+         */
+        if (forceProfile) {
+            if (binaryHasForceMarker()) {
+                Log.i(TAG, "force profile: profile gates will be logged,"
+                        + " not enforced");
+                conf = conf + " --force";
+            } else {
+                Log.w(TAG, "force profile requested but the installed timer"
+                        + " has no --force support; running normally");
+            }
         }
         return new ConfCheck(conf, null, samsung);
     }
@@ -850,6 +1554,7 @@ public class UserService extends IUserService.Stub {
     @Override
     public String captureDebugLog() {
         String conf = "-";
+        pendingOverrideNote = null;
         ConfCheck check = resolveConfArg();
         if (check.args != null) {
             conf = check.args;
@@ -858,6 +1563,15 @@ public class UserService extends IUserService.Stub {
         }
         DeviceProbe.reset();
         DeviceProbe.append(DeviceProbe.render(DeviceProbe.capture(this, conf)));
+        /*
+         * A pinned profile that does not match the device is the one thing
+         * about a run that is not visible from the spec itself, so it is
+         * written next to the probe (which reset() has just truncated).
+         */
+        String note = pendingOverrideNote;
+        if (note != null) {
+            DeviceProbe.append(DeviceProbe.renderLine("[override] " + note));
+        }
         return "device probe written to " + DeviceProbe.DEBUG_LOG;
     }
 
@@ -914,13 +1628,63 @@ public class UserService extends IUserService.Stub {
         }
         String conf = check.args;
         try {
-            String cmd = "cd /data/local/tmp && setsid " + BIN + " " + conf
-                    + " " + args + " >" + LOG + " 2>&1 </dev/null &";
+            /*
+             * The inner shell records its pid and then execs the binary, so
+             * the pid file names the stage itself rather than the shell that
+             * launched it (setsid may or may not fork). stageRunning() uses it
+             * to tell a refused profile, which exits at once, from a plant
+             * that is still racing.
+             */
+            String cmd = "cd /data/local/tmp && rm -f " + STAGE_PID
+                    + " && setsid /system/bin/sh -c 'echo $$ > " + STAGE_PID
+                    + "; exec \"$0\" \"$@\"' " + BIN + " " + conf + " " + args
+                    + " >" + LOG + " 2>&1 </dev/null &";
             Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", cmd});
             Thread.sleep(2000);
             return readLog();
         } catch (Throwable t) {
             return "start failed: " + t;
+        }
+    }
+
+    /**
+     * True while the detached stage is alive.
+     *
+     * `timer fake` parks on every path that reaches the plant, including a
+     * successful late-load, so the process disappearing means it refused the
+     * profile or hit a startup gate and exited. The supervisors use this to
+     * stop a run that has nothing left to wait for; treating that as a slow
+     * plant made a wrong-profile test look like a KernelSU failure after the
+     * full budget.
+     *
+     * A missing or unreadable pid file answers true: "unknown" must not be
+     * read as "dead", or a resume after the app process was killed would
+     * abandon a plant that is still racing.
+     */
+    @Override
+    public boolean stageRunning() {
+        int pid;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(STAGE_PID)))) {
+            String line = r.readLine();
+            if (line == null) {
+                return true;
+            }
+            pid = Integer.parseInt(line.trim());
+        } catch (Throwable t) {
+            return true;
+        }
+        if (pid <= 0) {
+            return true;
+        }
+        try {
+            Os.kill(pid, 0);
+            return true;
+        } catch (ErrnoException e) {
+            /* EPERM still means the pid exists; anything else means it is gone. */
+            return e.errno == OsConstants.EPERM;
+        } catch (Throwable t) {
+            return true;
         }
     }
 
@@ -931,6 +1695,57 @@ public class UserService extends IUserService.Stub {
         } catch (Throwable t) {
             return "";
         }
+    }
+
+    /**
+     * Reads one of the logs the app puts in the user's issue bundle.
+     *
+     * The path comes over the binder, so it is matched against the published
+     * list rather than opened as given: this process runs as the shell user and
+     * can read plenty the app cannot, and a general reader reachable from an
+     * activity would widen what a compromise of the app process buys.
+     *
+     * The text crosses a binder transaction, so it is bounded to
+     * {@link RunDiagnostics#MAX_TEXT_CHARS} with the same both-ends rule the zip
+     * uses: a probe log is truncated at the top by its next capture and its
+     * iteration lines accumulate at the bottom, so keeping only the head would
+     * lose the part that describes the run that just failed.
+     */
+    @Override
+    public String readLogFile(String path) {
+        boolean allowed = false;
+        for (String candidate : LogBundle.SERVICE_LOGS) {
+            if (candidate.equals(path)) {
+                allowed = true;
+                break;
+            }
+        }
+        if (!allowed) {
+            return "";
+        }
+        File file = new File(path);
+        if (!file.isFile()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        try (java.io.BufferedReader in = new java.io.BufferedReader(
+                new java.io.InputStreamReader(new FileInputStream(file),
+                        java.nio.charset.StandardCharsets.UTF_8))) {
+            char[] buf = new char[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                sb.append(buf, 0, n);
+                // Twice the report cap is enough for boundText to cut a middle
+                // out and still keep meaningful text at both ends.
+                if (sb.length() > RunDiagnostics.MAX_TEXT_CHARS * 2) {
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            return "";
+        }
+        return RunDiagnostics.boundText(sb.toString(),
+                RunDiagnostics.MAX_TEXT_CHARS);
     }
 
     /** Opens (and truncates) the BFU-readable shell-stage log. */
@@ -1271,7 +2086,7 @@ public class UserService extends IUserService.Stub {
         }
         String state = "unknown";
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(
-                "/data/local/tmp/ksu_enforce.log", false)) {
+                KSU_ENFORCE_LOG, false)) {
             out.write(("start " + System.currentTimeMillis() + "\n").getBytes("UTF-8"));
         } catch (Throwable ignored) {
         }
@@ -1314,7 +2129,7 @@ public class UserService extends IUserService.Stub {
 
     private void diag(String line) {
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(
-                "/data/local/tmp/ksu_enforce.log", true)) {
+                KSU_ENFORCE_LOG, true)) {
             out.write((line + "\n").getBytes("UTF-8"));
         } catch (Throwable ignored) {
         }

@@ -63,4 +63,70 @@ interface IUserService {
      * this is for the explicit "Prepare binary" action only.
      */
     String installForce(String apkPath) = 22;
+    /**
+     * Current installed binary as key=value lines: present, bytes, sha256 and
+     * the number of saved backups. The app uses the hash to avoid
+     * re-installing a byte-identical download and to compare against the
+     * stable release asset.
+     */
+    String binaryInfo() = 23;
+    /**
+     * The saved copies of previously installed binaries as JSON:
+     * {"present":bool,"bytes":n,"sha256":"...","backups":[{id,time,bytes,sha256}]}
+     * Newest first, at most ten.
+     */
+    String listBackups() = 24;
+    /** Restores one backup by the id returned from {@link #listBackups()}. */
+    String restoreBackup(String id) = 25;
+    /**
+     * The published kernel profiles as JSON, for the app's profile picker:
+     * one object per conf with name, mode, device label, release, page size
+     * and identity pins. The service reads them because /data/local/tmp is
+     * not readable by the app, and the picker must show what the exploit
+     * can actually open.
+     */
+    String listProfiles() = 26;
+    /**
+     * Pins one published profile by its path relative to the conf directory
+     * ("dirty/x.conf", "samsung/y.conf", "z.conf"), or null/empty to return
+     * to automatic selection. Passed over the binder because the service
+     * runs as the shell user and cannot read the app's preferences.
+     */
+    void setProfileOverride(String name) = 27;
+    /**
+     * Stages one profile handed over by the app and returns its name relative
+     * to the conf directory. The app owns the file (it stores it in its own
+     * private data), but the exploit can only read /data/local/tmp, so the
+     * service writes a copy where the binary can open it. Only the fields a
+     * conf may contain are accepted; the text is validated first and refused
+     * with a message when the binary would reject it.
+     */
+    String pushProfile(String name, String text) = 28;
+    /** Removes a profile previously staged by {@link #pushProfile}. */
+    String removeProfile(String name) = 29;
+    /**
+     * Asks subsequent runs to pass --force, so a profile that does not match
+     * this kernel is logged and then used instead of refused. Off is the
+     * default and restores the pre-existing behaviour. The flag is only
+     * handed to a binary that carries the force marker, so an older timer
+     * cannot read it as a mode name.
+     */
+    void setForceProfile(boolean enabled) = 30;
+    /**
+     * Reads one log file for the log bundle the user attaches to a GitHub
+     * issue. Only the paths in LogBundle.SERVICE_LOGS are served; anything
+     * else comes back as an empty string, so this cannot be turned into a
+     * general file reader from the app side.
+     */
+    String readLogFile(String path) = 31;
+    /**
+     * True while the detached `timer fake` stage started by the last
+     * {@link #runDetached(String)} is still alive. That stage parks on every
+     * path that reaches the plant, so a false answer means it refused the
+     * profile (or otherwise aborted) before planting anything. The caller can
+     * then stop waiting and report why instead of sitting out the KernelSU
+     * budget. Returns true when no pid was recorded, because "unknown" must
+     * not be mistaken for "dead".
+     */
+    boolean stageRunning() = 32;
 }

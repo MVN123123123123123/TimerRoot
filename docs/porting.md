@@ -105,7 +105,7 @@ adb shell getprop ro.build.fingerprint ro.product.device ro.build.id
 adb shell getconf PAGESIZE
 ```
 
-Two traps:
+Three traps:
 
 - **Near-miss banners are different ports.** A different `ab` suffix, `-11-`
   versus `-8-`, or a different vendor build means different addresses even on
@@ -113,6 +113,65 @@ Two traps:
   model can also differ in a single address. Always derive per build.
 - **A 16K page size is a second profile.** Some builds ship both a 4K and a
   16K kernel under the same release string; those are selected by page size.
+- **A monthly can split a family, or rebuild it without moving a constant.**
+  Hash the raw `Image` of *every* device in the family before reusing last
+  month's profile: December 2026 was the first Pixel month where the 6.1 GKI
+  family shipped two builds (`stallion` moved to its own kernel while the
+  other fourteen kept the shared one), and both December 6.12.81 builds kept
+  their November `timer_site`/`copy_process_low21`/`selinux_state` while
+  changing the banner — a new conf is still required, but the derivation is a
+  diff against the nearest existing one.
+- **A `boot.img` hash is not kernel identity.** An OTA can change the build
+  number, the AVB signature and the `vendor_boot` ramdisk/dtb while shipping
+  the *same* `Image`. `onyx` `OS3.0.303.0.WOLMIXM` → `OS3.0.304.0.WOLMIXM`
+  differs in 542 bytes, all in one run inside the `boot.img` vbmeta/AVB
+  section, plus a two-byte `vendor_boot` header length; the `Image` and BTF
+  are identical. The kernel is the port decision, the file hash is not.
+  Compare the decompressed `Image`, then still re-run the CVE checks and the
+  gates on *that* Image rather than citing the previous build's run.
+- **An identical embedded config is not an identical binary.** A stock GKI
+  defconfig build and a vendor build can embed byte-identical `IKCFG_ST`
+  content (`timerroot-port/boot.img`, `6.1.172-…-g1c369adfa332-ab16037590`,
+  matches the December 2026 Pixel 6.1.172 kernel's config exactly, 7558
+  lines, 0 differing) while the two Images differ on 8428 of 8733 full 4K
+  pages: 71,938 of the 99,265 symbols they share sit at different addresses.
+  Use the config for *geometry* (`sizeof` values, struct field order, which
+  LSM contributes a cred blob, `pcp_free`) and never for an address. Two
+  builds one commit apart under the same `6.1.172-android14-11-` prefix moved
+  `timer_site` by `0x1c`. Derive the addresses every time.
+- **One banner can need two profiles, and the second one cannot be generic.**
+  Two devices that report the same `uname -r` but resolve to different
+  constants cannot share a file, and the app's ranking decides how to ship
+  them: a top-level profile is `RANK_EXACT` and a `conf/dirty/` one is
+  `RANK_FALLBACK`, with the top level scanned first. So while a generic
+  profile for that banner exists, a pinned one for the same banner can never
+  win automatically — it is only reachable by a manual pick. Two ways this
+  happens, and they are not equally dangerous:
+
+  * **Addresses differ** (vivo `6.1.145-android14-11-maybe-dirty`: PD2528
+    and PD2571 ship different `Image`s under one banner, moving
+    `timer_site`, `selinux_state`, `root_user`, `init_user_ns`,
+    `init_ucounts`, `init_groups` and `panic_on_warn`). A profile for the
+    other device writes the endgame to addresses this one does not have, so
+    ship **no generic** for that banner: put every variant in
+    `conf/dirty/<banner>-<model>.conf`, pinned by `device_model`,
+    `android_release` and `sdk_int`. A device whose pin misses gets no
+    automatic profile and the user picks manually; that is the safe failure.
+  * **Only `task_alloc_bytes` differs** (OPPO `6.18.21-android17-5-o-…`:
+    CPH2777 sets `android_arch_task_struct_size=512` in its vendor bootconfig,
+    CPH2781's `vendor_boot` has an *empty* bootconfig and sets nothing, on the
+    same kernel `Image`). `task_alloc_bytes` is only a match key in
+    `scan_task_allocs()`, which accepts `{T, T+0x310, 0x1640}`, so a wrong
+    value means the scan finds nothing and stops — never a bad write. The
+    largest group can keep the generic profile and the others are pinned.
+    Check before splitting, though: `0x1440` and `0x1640` on 6.12 are the same
+    profile because `T = 0x1440` already accepts `0x1640`.
+
+  `timerroot-port/install_confs.py` makes this decision from the derived
+  constants and writes both kinds; `timerroot-port/verify_port.py` then tests
+  each profile against *its own* `Image`, because `mass.py` picks the factory
+  Image by banner alone and would grade two profiles of one banner against
+  one kernel.
 
 **Check that the bug is still there.** Disassemble `begin_new_exec()` in the
 new `vmlinux` and look at the call order:
@@ -126,7 +185,47 @@ That order *is* the exploit: the stale timer node is left in a freed slab page,
 and the freed page is still reachable when the exploit reclaims it. If the
 order is fixed, **stop — there is no port**.
 
-Log the banner, fingerprint, page size and the call sequence.
+`exec_mmap` and `exec_task_namespaces` are inlined on some families, so the
+sequence you actually see is shorter than the canonical one — that is not a
+fix. Seen on the 2026-12 batch:
+
+```
+6.1.157 / 6.1.162     exec_mmap -> posix_cpu_timers_exit -> exit_itimers
+6.6.30                exec_task_namespaces -> posix_cpu_timers_exit -> exit_itimers
+6.12.69               exec_mmap -> exec_task_namespaces -> posix_cpu_timers_exit -> exit_itimers
+6.18.21               exec_task_namespaces -> posix_cpu_timers_exit -> exit_itimers
+```
+
+What decides is `posix_cpu_timers_exit` still preceding `exit_itimers`.
+
+**The stronger test, and the one to actually run:** `posix_cpu_timers_exit`
+must also come *after* the new mm is installed. `exit_itimers()` running later
+is not enough on its own — a build can dequeue the process timers before
+`exec_mmap()`, in which case the dequeue walks the old signal's timer queue,
+the `rb_erase` the payload needs never reaches the reclaimed page, and every
+plant fails with `hit=1` / `write mode=zero` / `resuid=0/0/2000` unchanged.
+That is byte-for-byte the transcript of a kernel without
+`CONFIG_POSIX_CPU_TIMERS_TASK_WORK`, so the transcript alone cannot tell you
+which one you have.
+
+`check_exec_order()` in `scripts/derive_conf.py` does this comparison and is
+run by every derive (`--inspect` too); it refuses to write a conf when the
+dequeue comes first. `exec_mmap` is inlined on most 6.18 builds, so the
+new-mm marker falls back to `membarrier_exec_mmap`, called right after
+`tsk->mm = mm`. The 2026-12 6.18 batch, both offsets relative to
+`begin_new_exec`:
+
+```
+mars    6.18.21-...-ab16881216   posix_cpu_timers_exit +0xb0  < new mm +0x1cc   FAIL
+CPH2785 6.18.21-...-g96f274a16f90                    +0x440 >          +0x400  PASS
+```
+
+Across the 123 vmlinux images in `timerroot-port/work/xi/`, `mars` is the only
+one that fails, and it is the only profile that fails F11 in QEMU. Such a
+build goes to `conf/unsupported/` with cause B, not into `conf/`.
+
+Log the banner, fingerprint, page size, the call sequence and the
+`check_exec_order()` verdict.
 
 ---
 
@@ -141,6 +240,26 @@ From the factory image of that exact build:
    `system/etc/init/hw/init.rc` that changes slabinfo's DAC mode.
 2. Unpack `boot.img` and extract the raw kernel `Image` and the `vmlinux` with
    symbols.
+
+   Two different sizes get called "the kernel": the arm64 `Image` header at
+   +8 holds `image_size` **including `.bss`**, the boot header at +8 holds
+   `kernel_size`, the member as shipped. On the Pixel 6.1.172 pair those are
+   `0x22c0000` and `0x221da00`; the 665,088-byte gap is normal, and a
+   `kernel_size` equal to the member's file size means the image is intact.
+   The tail is not necessarily one vbmeta either — `timerroot-port/boot.img`
+   (`g1c369adfa332`) carries **three** `AVB0` structs after the kernel: two
+   RSA-4096/SHA-256-signed ones (descriptors `boot` and `generic_kernel`) and
+   the unsigned `AVBf` footer target. Parse each header's
+   `algorithm`/`auth`/`aux`/`*_offset` fields and take the pubkey from the
+   **aux** block; verify `pow(sig, 65537, n)` against the PKCS#1 v1.5
+   SHA-256 of the header concatenated **verbatim** with the aux block. Do not
+   zero the hash field first: `hash_offset` indexes the auth block, so using
+   it as a header offset overwrites the magic and every block reads INVALID.
+   Inside a hash descriptor the variable fields are packed without per-field
+   padding — 116 bytes of fixed body, then name, salt, digest back to back,
+   with only the descriptor's total rounded to 8. Padding each field to 8
+   shifts salt and digest by four bytes and produces hashes that never match.
+   None of this changes a conf value — it identifies the payload.
 3. Extract the `.BTF` section:
 
    ```sh
@@ -211,6 +330,12 @@ From the factory image of that exact build:
    incomplete, not that the kernel lacks the extension. Verify
    `task_alloc_bytes` against the `vendor_boot` cmdline before trusting it.
 
+   The key may be in the **dtb only**, with the `bootconfig` text clean: the
+   Honor MagicPad 4's `vendor_boot` has a 306-byte bootconfig that does not
+   mention it while its `dtb` carries `android_arch_task_struct_size=512` once
+   per DT node. Grep the extracted `dtb`, not just `bootconfig`/`vendor
+   cmdline`, before concluding the firmware sets no extension.
+
    A kernel with **no BTF at all** still ports, but every geometry constant
    must then come from disassembly and static data. The 5.10.236 `garnet`
    build is the worked example: `cred` `0xa8` with a 4-byte `usage`, no
@@ -243,8 +368,14 @@ Log the hashes, symbol count and the three slabinfo lines.
 ### Where the factory artifacts come from
 
 - **Pixel** — the factory zip on `developers.google.com/android/images`. The
-  inner `image-*.zip` is stored uncompressed, so `boot.img` and friends are
-  readable with HTTP ranges (`timerroot-port/pixel/fetch_boot.py`).
+  page only publishes the `dl.google.com` links after the download terms are
+  acknowledged, so send the acknowledgement cookie (`devsite_wall_acks`) with
+  the request; without it the page returns the consent HTML instead of the
+  build list. The inner `image-*.zip` is stored uncompressed, so `boot.img`
+  and friends are readable with HTTP ranges
+  (`timerroot-port/pixel/fetch_boot.py`). Fetch `vendor_boot.img` in the same
+  pass — its command line carries `android_arch_task_struct_size=` and any
+  `slub_min_order=`.
 - **Xiaomi / Redmi / POCO** — the HyperOS **full** OTA
   (`<codename>-ota_full-<build>-*.zip` on `bigota.d.miui.com`). Only the full
   OTA carries a `payload.bin`; recovery incrementals do not.
@@ -253,8 +384,185 @@ Log the hashes, symbol count and the three slabinfo lines.
   7-10 GB zip. Take the build the device actually runs — the CN build for
   CN-first models, otherwise the newest global/EEA one — because the banner,
   not the model name, is the identity.
-- **Samsung** — the full firmware zip from SamMobile/Frija; the per-model
-  folders are listed in `timerroot-port/samsung/MANIFEST.md`.
+
+  For a list of code points, `timerroot-port/xiaomi/fetch_latest_boot.py`
+  looks each one up in XiaomiFirmwareUpdater's `miui-updates-tracker`
+  `data/latest.yml`, which names the newest stable full package per regional
+  variant; it ranks by Android release before build date (a lagging region can
+  still serve the previous Android release after another has moved on) and
+  drops any image whose `Linux version` banner is below 6.1. Its `--stage`
+  mode writes `work/xi/<cn>_os<N>-boot/` (`boot.img`, `kernel.raw`,
+  `pagesize`, and — where the payload has one — `vendor_boot.img`) plus a
+  `-vb/` directory, which is exactly what `scripts/derive_conf.py` wants.
+  Some legacy payloads have no `vendor_boot` at all (`gale`, the Redmi 13C /
+  POCO C65 `6.6.30`): then there is no
+  `android_arch_task_struct_size` and no `task_struct_vendor_size_setup`, so
+  `task_alloc_bytes` is the BTF `sizeof(task_struct)`. Confirm that from the
+  config's `CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE` and the symbol, not from the
+  missing key.
+- **Honor / MagicOS** — `timerroot-port/honor/honor.py`. Honor publishes no
+  browsable index, but the CDN under `update.hihonorcdn.com/TDS/data/bl/files/`
+  is anonymous: `v{id}/f1/full/filelist.xml` names that id's zip and
+  `v{id}/f1/full/update_full_base.zip` is the base package (the only one with a
+  kernel). Ids are opaque and there is no list endpoint, so they come from
+  `honor.py sweep <lo> <hi> <filter>` once per family; an id space of ~80k
+  covers the whole catalogue. The `VERSION.mbn` member inside each zip is the
+  build string, so a package can be identified without downloading it.
+
+  Build strings are a tuple, not a single number:
+  `11.0.0.105(C431E10R103P1H2)` is base `11.0.0.105`, cust `11.0.0.10` (`E10`)
+  under `C431`, preload `R103`, hotpatch `P1`, `H2`. Base, cust and preload
+  are three separate zips at three separate ids. Beware that a `full_base` zip
+  is named the same for every device, so match on `VERSION.mbn`, never on the
+  filename; `update_full_cust_<model>_<market>.zip` and
+  `update_full_preload_<model>_<market>_R<n>.zip` do carry the model.
+
+  The `blversion/v1/version/check` API is **not** usable as a catalogue: it
+  answers only the next hop for a device's current component versions, and for
+  a build that is no longer current it demands HnPKI (`keyAttestation` +
+  `deviceCertificate` out of `oeminfo`, see rabits/honor-tools) and returns
+  HTTP 401 / `errCode 101003731` without it. With plausible-but-unattested
+  fields it returns `101003404` ("ota packageInfo is not exist") for every
+  device, so a miss there proves nothing about whether a package exists.
+  Treat the CDN as the source of truth.
+
+  `honor.py fetch` also unpacks `boot.img` into the raw `Image`, carves
+  `btf.bin` out of it and writes the embedded `kernel_config`, because Honor's
+  boot images are header v4 with an uncompressed kernel — the BTF carve works
+  directly and no vmlinux round-trip is needed.
+- **Samsung** — `timerroot-port/samsung/sam_fetch.py` for the S-series and
+  `sam_fetch_a.py` for the Galaxy A-series, both straight from FUS over
+  SMART 2.0 + HTTP Range + AES-ECB: no SamMobile/Frija mirror and no full
+  package download. The per-model folders are listed in
+  `timerroot-port/samsung/MANIFEST.md` (S-series) and `MANIFEST_A.md`
+  (A-series).
+
+  Device discovery uses `fota-cloud-dn.ospserver.net/firmware/<CSC>/<MODEL>/version.xml`,
+  which answers `<latest o="17">` with the newest build and its Android
+  version. Two things to know about it: a 403 is **deterministic per
+  (model, CSC) pair** — that pair is simply not served — so it means "try the
+  next CSC" and never "retry"; and the A-series model name is
+  `SM-A{y}{x}{d}{L}` — **three** digits after `SM-A` (`SM-A055F`, `SM-A276B`,
+  `SM-A566B`), not two. Building it as `SM-A{y}{x}{L}` probes a matrix that
+  does not exist and finds nothing at any concurrency.
+
+  A-series packages are 8-12 GB and the AP tar is gzip (`method=8`), so the
+  members can only be walked in order. On most SKUs `boot.img.lz4` is the
+  first member and arrives within a second; on the A06 and A07 packages a
+  5-6 GB `super.img.lz4` comes first and the stream must be pulled through it
+  (~1-8 minutes each). The FUS file server answers **504 on long streams**,
+  so the fetch retries from the start rather than dropping the device.
+  `sam_fetch_a.py`'s `MAX_SKIP` and its `--android`/`--min-kernel` filters
+  cover both.
+
+  Pull `vendor_boot.img.lz4` in the same pass: it follows `boot.img` in the
+  tar, carries `android_arch_task_struct_size` in its bootconfig trailer, and
+  on the 6.12/6.18 A-series kernels that value is **512** — so
+  `vendor_task_ext=512` and `task_alloc_bytes` are not the GKI default.
+  `fetch_a_vendor.py` backfills directories fetched before this was known.
+
+  Android 17 does **not** imply a 6.x kernel on the A line. As of Dec 2026 the
+  A16 (`SM-A166x`), A17 (`SM-A176x`), A26 (`SM-A266B`/`A266U`), A35
+  (`SM-A356x`) and A54 (`SM-A546x`) all ship Android 17 on
+  `5.15.197-android13`, and were dropped by the 6.1 floor. Check the banner,
+  never the Android version: `a_skus_dropped.json` records that verdict.
+- **OPPO / OnePlus** — `timerroot-port/fetch_boot.py`, which asks OPPO's
+  `update/v3` check for the newest letter (`A`/`C`/`F` = Android 15/16/17) and
+  range-reads `payload.bin`. The check is **not authoritative for every
+  model**: an A-series device can answer the same older letter for every
+  region and NV while a newer Android generation is already shipping, and the
+  `F` probe then returns `responseCode 2004` ("artifactV1Result is empty")
+  forever. The OPPO A6 Pro 5G (`CPH2781`) is the worked example — ColorOS 16
+  `CPH2781_11.C.63` was the only thing any region would serve, while ColorOS
+  17 `CPH2781_11.F.69` existed. When that happens, look the device up in
+  Oxygen Updater by its **region-suffixed** product name (`CPH2781IN`,
+  `CPH2781PH` — the API also knows it as OPPO F31 5G in some regions) rather
+  than the bare model, and take the `download_url` from its
+  `mostRecentUpdateData`: it is the vendor CDN object with the signature
+  already attached, so the normal `Ota` range read works.
+  `ota.oxygen_updater()` / `fetch_boot.OXYGEN` do this.
+
+  The CDN behind those Oxygen Updater links (`gauss-compota-c-<region>.allawnofs.com`,
+  behind Akamai) **rejects the OPPO client User-Agent** with a bare
+  `403 Forbidden` on every range request, while a plain `Mozilla/5.0` UA gets
+  `206` immediately. OPPO's own signed links are the other way round. So the
+  UA has to follow the *source* of the URL, not the brand:
+  `pending_boot.extract` picks `ota.UA_WEB` for an `oxygenupdater` package and
+  `ota.UA_PC` for an `oplus-update-v3` one. Treating a 403 here as "the link
+  is expired or region-locked" is the wrong read — check the UA first, since
+  re-resolving the link will not change the outcome.
+
+  A device the v3 check only has an old build for is worth retrying through
+  Oxygen Updater even when that build fetched fine: the A-series stop at the
+  ColorOS 16 `C` letter on v3 (kernel 5.15, below the floor) and only the
+  ColorOS 17 `F` build indexed there has a 6.x kernel. `pending_boot.oplus_package`
+  falls through to OU when every region misses, and `fetch_oplus` retries a
+  below-floor result against the OU build.
+- **vivo / iQOO** — `timerroot-port/fetch_boot.py` (`vivo_*`); the same
+  `jvq_param` AES-CBC envelope is in `ota.py`. The service is
+  `sysupgrade.vivo.com.cn/vgc/v2/getVgcAndPatch.do`, China only, so these are
+  CN builds. The package lands on `sysuptxdl.vivo.com.cn/upgrade/oem/files/`
+  and its `payload.bin` is range-readable like any other, though vivo often
+  ships it as a plain `boot.img` in the zip instead.
+
+  Three things make this service awkward:
+
+  * **The check needs an exact current-version string.** `swVer` is not a
+    pattern and not a floor: any string the model never shipped answers
+    `{"message":"无更新","retcode":210}` and the same for a *newer* string, so
+    there is no asking "what is the newest". A string from a sibling model is
+    rejected too — seeds are per-model history. `public_model` (`V2415A`) is
+    **not** validated at all, so only the PD code and the seed matter.
+  * **One valid seed is enough.** From any shipped version the check answers
+    the *next* full package, so walking forward a handful of hops reaches the
+    newest (`PD2408` from `15.0.14.2.W10`: → `15.0.26.6` → `16.1.19.14`).
+    Version strings are `<android>.<branch>.<build>.<patch>.W10`, and both
+    three- and four-part forms occur (`16.1.13.1.W10`, `17.2.13.20.W10`), so a
+    sweep has to cover both shapes.
+  * **Delta-only generations exist.** The X300/X500 line answers `isFull=1`
+    with `retcode 210` for every seed and only serves `isFull=0` BROTLI_BSDIFF
+    incrementals, whose `boot` cannot be rebuilt without the exact pre-image.
+    That is a property of the build, not of the seed — a seed sweep will not
+    open it.
+
+  `pending_boot.py` therefore sweeps seeds (`vivo_seed`), then walks forward
+  (`vivo_newest`), and reports "no seed found" separately from "incremental
+  only". Sweeping is rate-limited: past a few thousand queries the origin
+  starts answering HTTP 520 and single-query latency climbs from 0.25 s to
+  1–4 s, so keep the total in flight modest and cache every seed found
+  (`work/vivo_seeds.json`) rather than re-sweeping a device. A `PD…F` code is
+  the foreign SKU and has no CN package — try the bare code too.
+
+  **Which models the CN service carries.** A seed only exists if that SKU
+  ships CN firmware, and the overseas ones do not: `PD2529` (vivo V70),
+  `PD2504` (`V60e`), `PD2548` (V70 Elite) answer `retcode 210` to 960 seeds
+  across every branch, and the `cy`/`language` envelope fields change nothing
+  (tried `CN-ZH`, `IN`, `TH`, `GLO`, `RU`). The global firmware lives behind a
+  different service, so those devices have no fetchable boot image here at all
+  — record "not on the CN update service" rather than "no seed found".
+  `iQOO Z11 Lite`/`T6 Lite` style entries resolve to the CN code fine.
+
+  The model↔kernel table comes from vivo's GPL source portal, which is the
+  only public listing of it:
+
+  ```
+  POST https://opensource.vivo.com/api/project/getProjectPage
+  {"pageNum": 1, "pageSize": 200}
+  ```
+
+  It answers 125 `android_<branch>_kernel_<soc>` projects whose `description`
+  is a comma-separated device list, so it maps a public name to its kernel
+  branch (`vivo S60` → `android_16.0_kernel_MT6881`). That pins the *branch*
+  a seed search should try first, and it is worth a look before concluding a
+  model is unreachable. It does not carry version strings, and the download
+  bucket `sysuptxdl.vivo.com.cn` refuses listing (`AccessDenied` /
+  `NoSuchKey`), so seeds still come from the sweep.
+- **realme (RMX codes)** — same OPPO envelope, but `update/v3` frequently has
+  no artifact for realme budget SKUs (`responseCode 2004`,
+  "artifactV1Result is empty", for every region and letter). Oxygen Updater
+  indexes those by region-suffixed product name (`RMX5108IN`) and its
+  `mostRecentUpdateData` carries the signed CDN link, so
+  `pending_boot.oplus_package` falls through to it after `update/v3` misses.
 
 Two checks before deriving anything from a Xiaomi payload:
 
@@ -281,10 +589,40 @@ sequence**, never by symbol name alone.
   similar call bracketed by `current->alloc_tag` swaps; that is the profiling
   path, not the one you want. The return address (`bl` + 4) matters because the
   planted fake node is what the reload at that address sees.
+  The twin is easy to mistake for a distinct site: on `hongkong` both load `x0`
+  from the same `posix_timers_cache` and both pass `w1=#0xdc0`, and they sit at
+  `0xffffffc0802111a0` and `0xffffffc08021155c`. The tell is the
+  `ldr xN,[x24,#0x50]` / `str` before the `bl` and the restore after it. Collect
+  every candidate and drop the tagged one; never take the first cachep read.
 - **`copy_process_low21`** — the low 21 bits of the return address of the
   `task_struct` allocation from `copy_process()` (or from `dup_task_struct()`
   on kernels where it is a separate function). The exploit searches trace
   records for that 21-bit match.
+  Which of the two holds the `bl` varies **inside one family**: the 6.18.21
+  Xiaomi 18 Pro keeps a standalone `dup_task_struct` (`0xf4c10`), while
+  `dijun`, `tornado` and the 6.12.69 `prague` inline it into `copy_process`
+  (`0x1f2ec8`, `0x14d98`, `0xdda1c`). The alloc-tag twin problem applies here
+  too — `copy_process` shows two `kmem_cache_alloc_node_noprof` returns, and
+  only one is untagged.
+
+  Both addresses need the `posix_timers_cache` variable itself, and on an LTO
+  build that name can be gone from `kallsyms`: the variable is
+  `static __ro_after_init`, so the compiler may fold it into an anonymous
+  `__timer_data.N` slot. `nm vmlinux | grep posix_timers_cache` then returns
+  nothing while the primitive is perfectly intact. Do not read that as
+  unportable — recover the address from `posixtimer_init`, its only writer:
+
+  ```asm
+  bl   __kmem_cache_create_args          ; size 0x180, align 0x40
+  adrp x9, <page>
+  str  x0, [x9, #<imm>]                  ; posix_timers_cache = cache
+  ```
+
+  the slot at `x9 + imm`. `derive_conf.py` does this automatically
+  (`find_posix_timers_cache`) when the symbol is absent, and logs
+  `[+] posix_timers_cache recovered from posixtimer_init cache-create store`.
+  Measured on the OPPO A6 Pro 5G 6.18.21 build, where the slot is
+  `__timer_data.2`.
 
 ### 2.2 The six symbols
 
@@ -298,6 +636,17 @@ init_user_ns    init_ucounts    init_groups
 `selinux_state` must be the **base of the struct**, so that the exploit's
 `-7` store lands on the `enforcing` byte (BTF should put `enforcing` at bit 0).
 
+Before you quote a "static read" of any of them, check the symbol is actually
+in the file. A `vmlinux-to-elf` reconstruction's second `LOAD` (`.bss`) has
+`FileSiz 0`, so every symbol above its start exists only in a booted kernel.
+On `g1c369adfa332` that boundary is `0xffffffc00a21da00`: `panic_on_warn`,
+`root_user`, `init_user_ns`, `init_ucounts` and `init_groups` read back
+sensibly from the Image, while `selinux_state`, `posix_timers_cache` and
+`task_struct_cachep` sit above it. Slicing `va - _text` past the end does not
+raise — it returns section bytes, which look like data. Test with
+`symbol - _text < len(Image)` (or `FileSiz` from `llvm-readelf -lW`) before
+writing the claim; those contents come from the QEMU boot, not the file.
+
 ### 2.3 Sizes and offsets from BTF
 
 BTF gives you the structure layouts; slabinfo confirms how the allocator rounds
@@ -305,23 +654,80 @@ them:
 
 - `sizeof(k_itimer)` → `timer_alloc`; `offsetof(k_itimer, it)` →
   `timer_node_off`,
-- `sizeof(struct cred)` → `cred_req` / `cred_size`, its rounded slab object →
-  `cred_alloc`, and the offsets of `uid`, `euid`, capabilities, `security`,
-  `user`, `user_ns`, `ucounts`, `group_info`,
+- `sizeof(struct cred)` → `cred_req` / `cred_size` (read it from the `mov w1,
+  #…` at `cred_init`, not from BTF), its rounded slab object → `cred_alloc`,
+  and the offsets of `uid`, `euid`, capabilities, `security`, `user`,
+  `user_ns`, `ucounts`, `group_info`,
 - `sizeof(struct task_struct)` and the offset of its `cred` field →
   `task_cred_off`.
 
-The `cred.usage` field is either 4 bytes (5.15, 6.1) or 8 bytes (6.6+); the
-whole fake credential shifts with that width, so **never copy `fake_*` offsets
-between the two families**.
+The `cred.usage` field is 4 bytes on most 5.15/6.1 builds and 8 bytes on 6.6+,
+but it is a **per-build** property, not a family rule: vivo's
+`6.1.172-android14-11-maybe-dirty` (X Fold5) backported the 64-bit
+`atomic_long_t usage` while keeping the 6.1 field set, so `uid` is at `0x8`
+(not the usual `0x4`). Read `usage`/`uid` from BTF and let `cred_uid_off`
+follow it; the whole fake credential shifts with that width, so **never copy
+`fake_*` offsets between two layouts**.
+
+The BTF size itself is only a hint for `cred_req`. On that same vivo image
+the BTF `struct cred` record says `0xb0`, yet `cred_init` does `mov w1,
+#0xb8` and the live `prepare_creds` allocation records
+`bytes_req=0xb8, bytes_alloc=0xc0` (`cred_jar` slabinfo object 192). Deriving
+`cred_req` from BTF gave `0xb0`, so the profile's cred scan matched nothing:
+`target`, `ids`, `probe` and the base vote all passed and only `leak` failed
+with `recs=0`. `scripts/derive_conf.py` now reads the `cred_init` immediate
+and refuses to stay silent when it disagrees with BTF (it printed
+`cred_init allocates 0xb8 but BTF says 0xb0` for this image), but confirm
+with the `prepare_creds` trace (`bytes_req`) and `slabinfo` anyway, and use
+BTF only for the member offsets.
 
 ### 2.4 `task_alloc_bytes`
 
-Start with `sizeof(task_struct)` from BTF. On 6.6+ a firmware parameter
-`android_arch_task_struct_size` can add an extension, but only **if it is set**
-— look in the vendor `dtb` / bootconfig of `vendor_boot.img` / `dtbo.img`.
-Known settings range from none to 512, 784 and 1024 bytes. Store the final
-value in `task_alloc_bytes`.
+Start with `sizeof(task_struct)` from BTF. A firmware parameter
+`android_arch_task_struct_size` can add an extension, but only **if it is
+set** — look in the vendor `dtb` / bootconfig of `vendor_boot.img` /
+`dtbo.img`. Known settings range from none to 512, 784 and 1024 bytes. Store
+the final value in `task_alloc_bytes`.
+
+**Whether the hook exists is a config fact, not a version.** It compiles in
+iff the embedded `IKCFG_ST` config has
+`CONFIG_ARCH_WANTS_DYNAMIC_TASK_STRUCT=y` and
+`CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE=y`; the cap is
+`CONFIG_GKI_TASK_STRUCT_VENDOR_SIZE_MAX` (512, 1024 or 1280 by build), not a
+per-family constant. Across the 41 images extracted in the port tree the
+symbol's presence matches those config keys in every case, and it appears on
+`6.1.157`/`6.1.172` while being absent on `6.1.138`/`6.1.162` — so "6.6+"
+is wrong in both directions. Confirm with `nm`, but decide with the config.
+
+A payload with **no `vendor_boot` partition at all** cannot set it. The Redmi
+13C / POCO C65 `gale` (`6.6.30-…-g6b55ce738535`, OS2.0.214.0.VGPEUXM) ships the
+legacy pre-GKI layout (`boot`, `dtbo`, `md1img`, `preloader`, no
+`vendor_boot`) and its vmlinux has no `task_struct_vendor_size_setup`, so
+`task_alloc_bytes` is the BTF `0x12c0`. A supplied `boot.img` with no
+`vendor_boot` beside it is *not* the same evidence — the vendor partitions
+merely are not in hand, and the kernel may well carry the hook (the
+`g1c369adfa332` 6.1.172 build does, with cap 1024). Do not read a missing
+`vendor_boot` as the silent-zero trap, and do not read it as proof the
+parameter is unset: the trap is a kernel that *has* the hook with an unread
+parameter. Check the config for the hook, then say plainly whether the value
+is known or unknown.
+
+Which value to record depends on what `scan_task_allocs()` will compare against
+on the platform the conf is for. The scan matches the conf value, the conf
+value `+ 0x310`, and blazer's padded `0x1640`, so both conventions work; what
+must not happen is a *third* value with no arithmetic behind it. That is
+exactly the failure mode that made the first 2026-11-16 lynx device runs die
+at `cred leak failed` with `task_recs=0`: the conf carried `0x12c0` and the
+scan had no `+ 0x310` arm yet.
+
+In practice the tree follows the nearest conf in the family:
+
+- the 6.12 Pixels write `sizeof(task_struct) + extension` (`0x1750` for the
+  784-byte extension; other builds carry 512 bytes → `0x1640`, 1024 →
+  `0x1840`, or none → `0x1440`),
+- the 6.1 Pixels keep the factory `sizeof(task_struct)` (`0x12c0`) and let
+  the scan's `+ 0x310` arm cover the phone's `android_arch_task_struct_size=784`.
+  A bare QEMU boot sets no such parameter and matches `0x12c0` directly.
 
 ### 2.5 `selinux_blob_off` — the one that is not a lookup
 
@@ -390,11 +796,36 @@ scripts/derive_conf.py \
   --output conf/<banner>.conf
 ```
 
+For Samsung, pass `--samsung` and the exact device identity.  The script emits
+`release_prefix`, `samsung_mode`, the pinned manager package and
+`defex_creds_hash`; it cross-checks the named `creds_fast_hash` symbol against
+the direct pid-indexed table in `get_task_creds` and refuses a mismatch:
+
+```sh
+scripts/derive_conf.py \
+  --image Image --vendor-boot vendor_boot.img.lz4 \
+  --samsung --device "Galaxy S24 FE" --device-model SM-S721B \
+  --android-release 17 --slab-order 1
+```
+
+`--image` accepts a raw Image, gzip/LZ4 kernel, or Android `boot.img`;
+`--boot-img` is an explicit alternative.  `--vmlinux` may be omitted and is
+reconstructed with `vmlinux-to-elf` in `--workdir`.  Compressed
+`vendor_boot.img.lz4` is unpacked before looking for
+`android_arch_task_struct_size`; an unreadable supplied vendor image is an
+error, never a silent zero extension.
+
+Older Samsung kernels without BTF can still be investigated with
+`--inspect-samsung`.  It prints the banner, page size, allocation sites,
+kallsyms and DEFEX address, then reports that full conf derivation needs the
+legacy layout checked by hand.  It does not write a profile.
+
 What it derives, and from where:
 
 | Value | Source |
 |---|---|
-| `release` | the `Linux version` banner inside the Image — the only string `uname -r` will match |
+| `release` / Samsung `release_prefix` | the full `Linux version` banner inside the Image; Samsung uses the full banner as a boundary-checked prefix |
+| `defex_creds_hash` | kallsyms `creds_fast_hash`, cross-checked against the `adrp` + `add` + `pid << 3` lookup in `get_task_creds` |
 | `page_size`, `page_shift`, `linear_min`/`linear_max` | `file Image`; the direct-map window is `0xffff...` on 16K/64K and `0xffffff...` on 4K |
 | `ksu_kmi` | inferred from the banner (`-android16-` + `6.12`) |
 | `timer_site` | the `bl kmem_cache_alloc[_noprof]` in `alloc_posix_timer`/`do_timer_create` whose `x0` was built from `posix_timers_cache`, skipping the alloc-tag twin |
@@ -404,7 +835,7 @@ What it derives, and from where:
 | `task_alloc_bytes` | BTF `sizeof(task_struct)` + `android_arch_task_struct_size` from `vendor_boot.img` (not rounded — the exploit's scanner matches the exact request) |
 | `pcp_free` | `1` on 5.10/5.15/6.1; let the QEMU run decide on 6.6+ |
 
-Four things it deliberately does **not** guess:
+Things it deliberately does **not** guess:
 
 - **`slab_order`/`slab_size`.** SLUB derives the order from the device's
   possible-CPU count, so it is a hardware fact. The script emits a placeholder
@@ -415,6 +846,10 @@ Four things it deliberately does **not** guess:
   (`0x1440 + 0x310 = 0x1750`).
 - **F1.** Whether the Image still calls `posix_cpu_timers_exit()` before
   `exit_itimers()` decides if the port exists at all.
+- **Samsung identity and DEFEX.** The script does not shorten the banner or
+  guess `creds_hash + 0x40000`; it uses the recovered table address and fails
+  if the symbol and disassembly disagree.  Pass `--device-model` when sibling
+  models share a banner so the app cannot select the wrong profile.
 - **The device run.** Everything up to F6 is static.
 
 If a symbol, a call site or a BTF struct is missing, the script exits non-zero
@@ -453,6 +888,14 @@ from the erase geometry, not from the cred layout.
 Keep the derivation notes as comments at the top of the file: hashes, call
 sites, BTF sizes, LSM order. That is what makes a profile reviewable.
 
+Start the file with a `# Device: ...` line naming the models the profile
+covers. The app's profile picker reads it as the profile's label, so a profile
+without one shows up as its bare file name. A long model list may wrap onto
+the following comment line; keep it ending in `,` or `/` on the wrapped line
+and stop at the next field (`# Kernel: ...`). Put `# TimerUAF kernel profile:
+<device>` first only for profiles that predate that convention — it is the
+fallback label.
+
 ### Static invariants
 
 `--selfcheck` asserts things like:
@@ -489,6 +932,17 @@ timer --conf conf/<release>.conf selfcheck
 
 Gate F6 is: 0 validator errors, 0 selfcheck failures, correct `target` output,
 wrong banner refused.
+
+The app-side profile rules (release matching, the dirty identity gate, the
+pinned-profile mismatch report and the `# Device:` label reader) have their
+own off-device test, which also re-validates every shipped profile against the
+loader's required fields. The same script compiles `RunDiagnostics` and
+`LogBundle` against Android stubs and checks the failure thresholds that arm
+the log-bundle prompt, the scrubber, and what actually lands in the zip:
+
+```sh
+tools/selftest/run.sh
+```
 
 The app always starts the binary as `timer --conf <profile> --protocol 3`
 (`--samsung` too for Samsung profiles). The binary refuses to run without a
@@ -678,6 +1132,23 @@ capture window is still too short. Stop, re-run the whole profile with a longer
 settle before `ids`, and record the miss; retrying F11 or adding guest memory
 only buries it.
 
+**A swapped id pair is the same failure wearing valid ids.** On a busy vendor
+device the two ids can come out the other way round — a field log from a
+6.18.21 `tornado` kernel printed `[ids] page_alloc=318 page_free=320` while the
+kernel's own `events/kmem/mm_page_alloc/id` reads `320` and
+`events/kmem/mm_page_free/id` reads `318`. Nothing is out of range, so the
+`FAIL(ids=…)` check above cannot see it, but calibration's burst only
+allocates: `vote_base()` matches no `mm_page_alloc` records and the run dies at
+`best=0 count=0` with `site` nonzero and slabinfo confirming the geometry —
+the two facts that rule out a wrong `timer_site`. The old discovery took the
+id pair from the single pfn with the most records; one pfn that direct reclaim
+frees in the faulting task's context (free), then hands to the next fault
+(alloc), then we free at `munmap` (free) outvoted a thousand ordinary pairs.
+Discovery now votes by agreeing pfns and trusts `events/kmem/<event>/id` when
+it can be read (it is created `0440 root:root`, so usually it cannot), logging
+`[!] page event ids: capture voted … tracefs says …` on a disagreement. Do not
+re-run or re-derive the profile for a swapped pair; the fix is in the binary.
+
 **`hit=1` proves the reclaim, never the write.** `scan_reclaim()` sets the hit
 when *any* spray thread's `page_alloc` took the victim pfn after a `page_free`.
 The payload write additionally needs the exit path to run `rb_erase` on the
@@ -701,6 +1172,36 @@ anything else in that log.
 Some Samsung kernels call the phone's Knox hypervisor and will not boot in QEMU.
 For those, boot a **throwaway patched copy** (a "shim") that neutralises those
 calls — but never derive a single constant from the shim.
+
+The shim is a ladder, not a fixed patch set; apply only the steps a build
+actually needs and re-boot after each:
+
+1. `_uh_call`: `hvc #0`/`smc #0` → `mov x0,xzr` — every hypervisor call
+   reports success instead of trapping.
+2. `__create_pgd_mapping`: both `blr x8` → `bl early_pgtable_alloc` — the RKP
+   read-only page-table allocator is a hypervisor function pointer.
+3. `start_kernel`: the `mov w8,#1` that stores `kdp_enable` → `#0` — takes the
+   stock `get_cred()`/`copy_creds()` path instead of `prepare_ro_creds()`.
+4. `defex_load_rules`: skip `do_load_rules` — the signed rules file cannot
+   validate without the hypervisor, and failing it panics.
+5. **KDP vfsmount fills — 6.1 Snapdragon only.** Those builds keep a separate
+   hypervisor-owned vfsmount at `struct mount + 0x160` whose fields are written
+   by `_uh_call` ids `0x8300_0211` (owner back-pointer at `+0x40`), `0213`
+   (`mnt_root`@0, `mnt_sb`@8), `0215` (`mnt_flags`@0x10) and `0220`
+   (`mnt_userns`@0x18). With the calls turned into no-ops the object stays
+   zeroed, so `vfs_create_mount`'s first `mnt_sb` load faults and `mntget`/
+   `mntput` follow the null back-pointer. Replace each thin helper's
+   `bl _uh_call` with the equivalent store; the helper prologues already leave
+   the values in `x2`/`x3`/`x4`, so one or two words per helper suffice. The
+   Exynos 6.1 and every 6.6/6.12 build have no split object and need no
+   level 5.
+
+Patch sites are re-derived per Image from the reconstructed ELF's symbols and
+disassembly, never hardcoded, and a mismatch against the expected original word
+is a hard abort. Some builds need only a subset — the Exynos 6.1 Images boot
+with level 4 alone, the Exynos 6.12 Images with level 3, and the S26
+Snapdragon builds with 1+3+4 — so try the full set once, then drop levels
+greedily while the kernel still reaches userspace.
 
 ---
 
@@ -730,9 +1231,13 @@ command in `AGENTS.md`. The app accepts only binaries carrying
 passes `--conf <profile> --protocol 3`. The shell service can keep an older
 binary across an APK update, so the beta channel force-refreshes the rolling
 asset — if a fix appears not to take effect, compare the staged binary's hash
-with the built one before touching the profile. The app also writes a
-shell-uid device spec to `/data/local/tmp/timer-debug.log` before each run;
-attach it with `timer_last.log` when reporting a failure.
+with the built one before touching the profile. Stable builds also keep the
+ten newest distinct replaced binaries in `/data/local/tmp/timer-backups`;
+**Settings -> Binary backups -> Restore** switches back to one without a PC,
+and a restore saves the current binary first. The app also writes a shell-uid
+device spec to `/data/local/tmp/timer-debug.log` before each run; **Settings ->
+Export logs** packs it with `timer_last.log` and the rest into one zip for a
+GitHub issue.
 
 Then, on the device:
 
@@ -742,12 +1247,16 @@ Then, on the device:
 2. `timer permissive` → `getenforce` reports `Permissive` (F12);
 3. `timer fake` → uid 0 worker, KernelSU loaded, `su -c id` shows
    `u:r:ksu:s0` (F13);
-4. cold boot, settle, 10/10, then measure the success rate over **200 runs**
-   (F15);
-5. only then change the device's table entry from `verified in QEMU` /
-   `untested` to `tested` in [Supported devices](supported-devices.md) (F16).
+4. cold boot, settle, then repeat the full chain. The full F15 bar is 10/10
+   cold boots and a success rate measured over **200 runs**;
+5. change the device's table entry from `verified in QEMU` / `untested` to
+   `tested` once the full chain has run on hardware (F16). A single successful
+   run, such as a KernelSU manager screenshot showing `Working`, is enough for
+   `tested` when the reliability numbers are not available; record in
+   `PORT_LOG.md` which evidence was captured and which F12/F15 checks are
+   still missing.
 
-Report the measured rate, not the hoped-for one.
+Report the measured rate when you have it, not the hoped-for one.
 
 ---
 
@@ -760,6 +1269,12 @@ Samsung profiles live in `conf/samsung/` and need a few extra fields:
 - `defex_creds_hash` (from kallsyms) lets the chain clear Samsung's per-pid
   credential table;
 - `samsung_package` pins the manager to the `samsung-v*` KernelSU build.
+
+Generate these with `derive_conf.py --samsung`; use `--device-model` and
+`--android-release` for models whose numeric banner is shared.  The script
+recovers `creds_fast_hash` from kallsyms and verifies it against
+`get_task_creds`.  For BTF-less legacy Images, `--inspect-samsung` reports the
+same DEFEX/site/symbol evidence without writing an unsafe partial profile.
 
 The endgame is a five-plant chain (DEFEX hash → fake cred → SELinux state →
 uid/euid repair → init-domain switch). Misses are expected and must be
@@ -786,10 +1301,40 @@ use the throwaway shim described in Step 5.
 11. **Never qualify F11 from a root QEMU run** — drop to uid 2000 first; a
     child that starts as root proves nothing.
 12. **Never trust a stale binary** — check `TIMER_PROTOCOL=3` and the built
-    asset's hash before blaming a profile for a missing fix.
+    asset's hash before blaming a profile for a missing fix, and use
+    **Binary backups** to return to the last binary that worked.
 13. **Never widen the `timer_site` match to make a device calibrate.** The
     captured address is the slide anchor; a profile whose site is off writes
     the endgame to the wrong kernel address. Port the image instead.
+14. **Keep the diagnostic wording, or update the classifier with it.** The app
+    reads a failed run by matching literal `logf()` strings from the table in
+    [SKILL.md §11](../SKILL.md#11-diagnostics); renaming a line there turns the
+    diagnosis of that failure into `unknown_failure`, and the run no longer
+    arms the log-bundle prompt on its own. A port that adds a new failure mode
+    adds a signature too, with the certainty the table implies: a wrong
+    constant is `DETERMINISTIC`, a failed write `STRONG`, a lost race `RACY`.
+15. **Use `--force` to see a run past the profile gates, never to make one
+    pass.** With it on, a release or page-size mismatch, a Samsung profile's
+    missing `defex_creds_hash` or wrong manager are logged as `[force] ...` and
+    the run continues. What it cannot skip, because those profiles describe no
+    coherent plant at all: a missing required field, a `slab_size` that is not
+    `page_size << slab_order`, a non-power-of-two size, and a `timer_site`
+    inconsistent with itself. A forced run that then fails on
+    `no call_site has low21` is the normal outcome — the offsets belong to
+    another kernel, `base calibration failed` follows, and the log names which
+    gates were skipped. Enable it in Settings under Kernel profile; the run is
+    classified as `profile_forced`, so a forced test never masquerades as a
+    genuine mismatch.
+16. **Never `logf()` a value that identifies the person holding the phone.** A
+    failed run ends up in the log bundle — `timer.log`, `timer_last.log`,
+    `timer-shell.log`, the device probe, `soft_restart.log`, `ksu_enforce.log`,
+    the auto-root history and `logcat`, zipped and attached by the user to a
+    **public** GitHub issue. Addresses, uids, errnos, slab geometry, `call_site`
+    values and the probe's own `getprop`/`uname` dump are exactly what a report
+    is for and are fine. A serial, an IMEI/MEID, a MAC, `androidboot.serialno=`,
+    a path under `/data/data`, or anything a user typed is not:
+    `RunDiagnostics.Scrubber` catches the shapes it recognises, which is a
+    backstop, and the fix is to not print the value in the first place.
 
 If something goes wrong, [SKILL.md §11](../SKILL.md#11-diagnostics) maps the
 log lines (`victim not captured`, `bad base`, `fake cred spills`, …) to their
@@ -803,15 +1348,19 @@ different, or the profile's call site belongs to another image.
 
 - [ ] F1–F16 logged in `PORT_LOG.md` (F12+ may be pending with a device plan).
 - [ ] Profile in `conf/`; validator 0 errors; `--selfcheck` 0 failures; wrong
-      banner refused.
+      banner refused; `tools/selftest/run.sh` passes (it re-validates every
+      shipped profile and checks the app's selection rules).
 - [ ] QEMU F7–F11 green against the factory Image, for each page size that
       exists, run as uid 2000 with `resuid=0/0/2000` + `ROOT_SHELL_OK`.
 - [ ] Binary carries `TIMER_PROTOCOL=3` and is started with `--conf … --protocol 3`.
-- [ ] Device: `woke uid=0`, `getenforce=Permissive`, `u:r:ksu:s0`, 10/10 cold
-      boots, measured rate over 200 runs recorded.
+- [ ] Device: `woke uid=0`, `getenforce=Permissive`, `u:r:ksu:s0`; the full
+      F15 bar is 10/10 cold boots and a measured rate over 200 runs. A single
+      successful run can mark the row `tested`, but the missing checks stay
+      recorded.
 - [ ] Stable for 10 minutes, clean `dmesg`, no reboot.
 - [ ] [Supported devices](supported-devices.md) updated: `verified in QEMU`
-      becomes `tested` only after F15.
+      becomes `tested` after the full chain runs on hardware; the row says
+      whether 10/10 + 200 runs were measured.
 
 ---
 

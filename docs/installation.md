@@ -51,10 +51,29 @@ Shizuku stops on every reboot, so this is step one each time.
 3. Open **TimerRoot** and allow Shizuku access (**Allow all the time**).
    The status card turns **Ready**.
 
-If the card stays **Not connected**, press **Shizuku** under *Tools* on the
-Home tab, or **Check & grant access** in Settings. That logs the binder and
-permission state, requests the permission if needed, and binds the user
-service.
+**Check & grant access** (Settings) and **Shizuku** (Home, under *Tools*) do
+more than report state: when Shizuku is not running they start it, wait for its
+binder, request the permission and then bind the user service — no trip to the
+Shizuku app and no manual reconnect. Two start paths are tried:
+
+- **adb** — TimerRoot's own ADB channel to `127.0.0.1` on
+  `persist.adb.tcp.port`, running Shizuku's `libshizuku.so` exactly as the
+  manager's wireless-debugging start does. Needs **Install channel** done once.
+- **su** — KernelSU's `su` runs the same starter as uid 0, which is Shizuku's
+  root launch mode. Needs a root manager that authorizes TimerRoot.
+
+When neither path is available the dialog names which one failed and offers
+**Open Shizuku**, so the manual start is one tap away. The log records the path
+that was tried, the starter output, and whether `shizuku_server` came up.
+
+Starting Shizuku from inside TimerRoot leaves one gap: Shizuku hands its binder
+to an app when that app's process comes to the front, and this one was already
+there. The app closes that gap itself by bringing a second, invisible process
+of its own to the front, which makes the server push; the connection then
+completes with no user action.
+
+Permission is requested once per press, and the result is handled: granting it
+binds the service immediately instead of waiting for the next launch.
 
 ## 3. Install the exploit binary
 Install it from the app after Shizuku is connected, under **Settings -> Exploit**:
@@ -72,6 +91,10 @@ Both actions:
 2. extract `assets/conf/**.conf` to `/data/local/tmp/timer-conf`;
 3. run `timer target`.
 
+A profile imported in **Settings -> Kernel profile** is not part of that
+directory: it is staged at `/data/local/tmp/timer-conf-pushed`, which the
+install step never wipes, so an app update cannot drop the user's import.
+
 **Prepare binary** is the only action that replaces an already installed
 binary. Every other install path (Install channel, the auto-root boot run)
 refreshes the profiles and keeps the installed `/data/local/tmp/timer` as long
@@ -79,12 +102,35 @@ as it speaks this app's protocol, so a binary fetched with **Download exploit**
 is never replaced by an older copy bundled in the APK. Press **Prepare
 binary** explicitly to go back to the bundled build.
 
+### Binary backups and rollback
+
+Before any install replaces `/data/local/tmp/timer`, the copy being replaced
+is saved under `/data/local/tmp/timer-backups`. The ten newest distinct
+binaries are kept. Byte-identical copies are never stored twice, so repeatedly
+downloading the same build cannot push the other saved copies out.
+
+**Settings -> Binary backups** lists the saved copies with their save time,
+size and SHA-256. **Restore** installs one of them; the current binary is
+saved first, so even a restore can be undone. Restored copies are verified for
+the app protocol and target marker before they are installed. Profiles are not
+changed by a restore.
+
+**Stable builds only**: the daily update check also compares the installed
+binary with the stable release's `timer` asset. When they differ, Home shows a
+**Exploit binary update available** reminder and the Settings update card says
+so. The check only reads the asset hash (downloads it only when GitHub gives
+no digest); it never installs anything or touches the backup list. Dismissing
+the reminder hides it for that exact asset.
+
 **Beta builds only** (`beta-test` channel): the app re-downloads the rolling
 `beta/timer` asset and force-installs it once per app process start, and again
 before each auto-root boot run. This exists because a stale protocol-3 binary
 can otherwise survive an APK update indefinitely. The refresh is silent and
 best effort: a failed download leaves the current binary in place and is
-recorded in the app log and the device debug log. Stable builds keep the
+recorded in the app log and the device debug log. A refresh whose downloaded
+hash matches the installed binary is skipped before it can replace anything
+or consume a backup slot. Beta builds do not run the stable binary reminder,
+because their binary always follows the beta asset. Stable builds keep the
 "newer download wins" behaviour above.
 
 A binary whose target check fails is rejected before anything touches the
@@ -223,20 +269,53 @@ auto-root/restart decisions. **Copy** puts the buffer on the clipboard;
 
 **Shizuku**
 
-- **Check & grant access** — the same check as the Home tool.
+- **Check & grant access** — starts Shizuku when it is not running (over the
+  local ADB channel, or through KernelSU's `su`), waits for the binder,
+  requests the permission and binds the user service. The same action as the
+  Home tool.
 
 **Exploit**
 
 - **Prepare binary** — install the copy bundled in the APK, replacing whatever
   is at `/data/local/tmp/timer`.
 - **Download exploit** — fetch the latest release binary and install it with
-  the confs.
+  the confs. A byte-identical download is left in place instead of replacing
+  the installed copy.
+- **Binary backups** — the ten newest distinct replaced binaries, with their
+  time, size and SHA-256. **Restore** switches back to one of them and saves
+  the current binary first.
 
 **Device mode**
 
 - **Samsung mode** — force the Samsung DEFEX/KDP chain on or off.
 - **Use automatic detection** — clear the override; Samsung devices select it
   automatically from `Build.MANUFACTURER` / `Build.BRAND`.
+
+**Kernel profile**
+
+The line under the buttons shows what a run will use — the pinned profile, or
+the automatic one — plus this device's kernel and page size and how many
+profiles are published.
+
+- **Choose profile** — pick the profile the exploit uses instead of letting
+  `uname -r` decide. The list is grouped into Dirty kernels, Samsung and Normal
+  (stock GKI plus imports), with each profile's device label, release banner,
+  page size and identity pin. The pinned profile is highlighted and every group
+  header carries a count; the automatic choice is tagged. A pin overrides the
+  mode and the device checks, so every profile is selectable: differences are
+  written to the debug log, and the binary still refuses a profile whose release
+  or page size cannot load.
+- **Automatic** — clear the pin and return to matching on `uname -r`.
+- **Import profile** — add one `.conf` from storage for a kernel the app does
+  not ship yet. The profile is validated against the fields the exploit
+  requires before it is accepted, kept in device-protected app storage, and
+  staged on each bind and at auto-root boot. It is pinned only after a second
+  tap in the picker, so an import never changes what the next run uses by
+  itself.
+- **Remove import** — delete the imported profile and its staged copy, and
+  clear the pin if it pointed at the import.
+
+See [Profile matching rules](supported-devices.md#profile-matching-rules).
 
 **Auto-root**
 
@@ -267,12 +346,36 @@ auto-root/restart decisions. **Copy** puts the buffer on the clipboard;
 - **Reboot device** — a real reboot; the clean way to unload KernelSU and clear
   parked processes.
 
+**Logs**
+
+- **Export logs** — packs every log TimerRoot keeps into one zip in
+  `Downloads/TimerRoot`, for attaching to a **new GitHub issue**
+  (`github.com/MVN123123123123123/TimerRoot/issues/new`). The bundle holds the
+  exploit's `timer.log` and `timer_last.log`, `timer-shell.log`, the device
+  probe, `soft_restart.log`, `ksu_enforce.log`, the cross-boot auto-root log,
+  this session's Log tab and recent `logcat`. Serials, IMEIs, MAC addresses,
+  emails and 15-digit numbers are redacted on the way in; read the files
+  yourself before posting them. If `Downloads` cannot be written, the zip is
+  kept in the app's own files and **Share** in the "Log bundle ready" dialog
+  hands it to another app instead.
+- The line above the button says how many runs have failed since the last
+  successful one and what the last failure was.
+- The same bundle is offered automatically, once per app version, after a
+  structural failure (a wrong profile, a mismatched timer site, a slab size
+  the kernel does not have) or after **more than six failed runs in a row**.
+  Nothing is ever uploaded by the app.
+
 **Updates**
 
-- **Check for updates** — check GitHub at most once a day.
+- **Check for updates** — check GitHub at most once a day for the app and, on
+  stable builds, the exploit binary.
 - **Check now** — check immediately.
 - **Open releases** — open the releases page. The app never installs an APK
   by itself.
+- **Exploit binary update reminder** — stable builds only. Home shows a banner
+  when the installed binary's hash differs from the stable `timer` asset; the
+  button runs the normal **Download exploit** action. Beta builds skip this
+  because they refresh the beta asset automatically.
 
 ## Auto-root
 
@@ -410,9 +513,12 @@ the `TIMER_SAMSUNG=1` marker instead of passing `--samsung` to an old build.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Card stays **Not connected** | Shizuku stopped or permission denied | Start Shizuku, then **Shizuku** / **Check & grant access** and allow access |
+| Card stays **Not connected** | Shizuku stopped, no start path, or permission denied | Press **Shizuku** / **Check & grant access**; it starts Shizuku and requests access. If it reports no path, install the channel once (needs root) or start Shizuku from its app |
+| **Could not start Shizuku** — no path | Neither the ADB channel nor `su` is available | Do **Settings -> Install channel** (needs a root shell or KernelSU), or tap **Open Shizuku** and use wireless debugging |
+| **Could not start Shizuku** — key not authorized | `adb_keys` has no TimerRoot key yet | Authorize it once over USB (`adb devices`) or accept the prompt the device shows after a reboot |
 | App refuses to run / no profile | No `conf/` matches `uname -r` and page size | Check `uname -r`, `getconf PAGESIZE`; add a profile (see [Supported devices](supported-devices.md), [SKILL.md](../SKILL.md)) |
 | **Prepare binary** does nothing useful | APK has no bundled `assets/timer` | Use **Download exploit**, or build the binary and rebuild the app |
+| A new binary broke the exploit | The update changed behaviour or targets the wrong build | **Settings -> Binary backups**, then **Restore** a copy that worked |
 | `rejected: ... not built for this kernel` | Installed binary or profile does not match | Install the correct binary/profile again; do not bypass the target check |
 | `OLD_APP_DETECTED app_protocol=0 required=3` | App is older than the binary | Update the app and install the exploit again |
 | `installed timer is too old for this app` | Old binary survived an app update | Press **Download exploit** (or **Prepare**) again |
