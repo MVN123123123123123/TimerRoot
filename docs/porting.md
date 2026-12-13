@@ -584,6 +584,10 @@ Keep `fake_cred_off` at `0x18` unless you re-derive it: it follows from the
 `rb_erase` geometry (which node fields the write touches), not from the cred
 layout.
 
+`cred_euid_off` must be `cred_uid_off + 0x10` on every layout so far; the
+zero endgame's second write zeroes `euid`+`egid` at that offset. `--selfcheck`
+rejects a profile where it is not.
+
 Start the file with a `# Device: ...` line naming the models the profile
 covers. The app's profile picker reads it as the profile's label, so a profile
 without one shows up as its bare file name. A long model list may wrap onto the
@@ -601,7 +605,8 @@ sizes, LSM order. That is what makes a profile reviewable.
 
 - `slab_size == page_size << slab_order`,
 - both 21-bit call-site values agree with the static forms,
-- `cred_uid_off` matches the `usage` width (4 or 8), `fake_cred_off == 0x18`,
+- `cred_uid_off` matches the `usage` width (4 or 8), `cred_euid_off ==
+  cred_uid_off + 0x10` (the two zero-write words), `fake_cred_off == 0x18`,
 - `cred_req < cred_alloc`, and the fake credential fits in the slab,
 - `fake_caps_off >= 0x28`, so the capability overlay cannot collide with
   `securebits`,
@@ -722,13 +727,17 @@ offset is not a multiple of `timer_alloc`.
 | F8 | `timer ids` | page event ids in 1..1024, no `dmesg` noise; safe to repeat |
 | F9 | `timer probe` | page-base votes agree, no `victim index missing`; safe to repeat |
 | F10 | `timer leak` | credential leak on 8/10 or better |
-| F11 | `timer` / `timer shell` | `child report uid=0`, `setuid(0)=0`, `resuid=0/0/2000`, `ROOT_SHELL_OK` |
+| F11 | `timer` / `timer shell` | `child report uid=0 euid=0`, `setuid(0)=0`, `resuid=0/0/2000`, `ROOT_SHELL_OK` |
 | F14 | mass runner | every profile with a workspace factory Image passes F7–F11 |
 
-Only F11 arms the spray. A shell-uid run keeps the saved uid at 2000, and the
-plant only writes `uid`, so `euid` is still 2000 when the child wakes. F12–F13
-cannot run here: the QEMU initramfs has no SELinux policy and no KernelSU, so
-those gates need the device.
+Only F11 arms the spray. The zero endgame writes two words in place
+(`uid`+`gid`, then `euid`+`egid`), so the child wakes with `euid=0` and skips
+`setuid(0)`; the report still says `setuid(0)=0` because that is the state it
+has. Do this on vendor builds: a BBK root guard kills a task that raises euid
+through `setuid`, silently (`child report missing`, `child exit status=0`).
+A shell-uid run keeps the saved uid at 2000, so `resuid=0/0/2000` is still the
+pass shape. F12–F13 cannot run here: the QEMU initramfs has no SELinux policy
+and no KernelSU, so those gates need the device.
 
 Keep one F11 transcript per passing profile as
 `f11-pass.log`, alongside the failing attempts. The uid-2000 line, the

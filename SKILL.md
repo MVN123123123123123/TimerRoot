@@ -734,11 +734,14 @@ Gates (each prints its evidence in the log):
 - **F10** `timer leak` → `[cred] … hello=52445931`, `[+] child=… cred=…` on
   ≥8/10.
 - **F11** `timer` (verify) and `timer shell` → `child report uid=0`,
-  `setuid(0)=0`, `resuid=0/0/2000`, `ROOT_SHELL_OK`. A shell-uid run keeps the
-  **saved** uid at 2000 — an unprivileged `setuid(0)` cannot clear it — so
-  `0/0/2000` is a pass and `0/0/0` is the signature of a root harness. The
-  gate checks real uid 0, post-setuid effective uid 0 and the root shell;
-  old transcripts showing `0/0/0` are not evidence for the current binary.
+  `setuid(0)=0`, `resuid=0/0/2000`, `ROOT_SHELL_OK`. The planted words are
+  `uid`+`gid` and `euid`+`egid`, so the report reads `euid=0` and the parent
+  adds `setuid(0) not issued: euid was planted`. A shell-uid run keeps the
+  **saved** uid at 2000 — the plant does not touch it — so `0/0/2000` is a
+  pass and `0/0/0` is the signature of a root harness (or of a fake cred,
+  which carries suid 0 too). The gate checks real uid 0, effective uid 0 and
+  the root shell; old transcripts showing `0/0/0` are not evidence for the
+  current binary.
 
   **F11 evidence predating the uid-2000 rule is void.** The rule was recorded
   in `AGENTS.md` on 2026-11-22 and the harness gained the privilege drop on
@@ -749,16 +752,19 @@ Gates (each prints its evidence in the log):
   a regression control, so do not bisect the binary against it.
 
   **Verify the drop actually happened before you read the report line.** The
-  line is `child report uid=0 euid=2000 …` on a real uid-2000 run — the plant
-  writes `uid`, not `euid` — so a `gate_verify()` that pattern-matches
-  `euid=0` (or `resuid=0/0/0`) reports `FAIL(no-report)` for a run in which
-  the exploit worked. Grep the transcript for `runhigh: uid=2000 euid=2000
-  gid=2000` first; if it says `uid=0`, the drop is missing (an older `runhigh`
-  in the port tree only raised `RLIMIT_NOFILE`) and the whole gate is void.
-  Accept `uid=0 euid=0` as a wake value only for old root-harness transcripts.
-  `mass.py` now refuses such a run outright (`FAIL(root-harness)`) and always
-  writes the passing transcript to `logs/<release>.f11-pass.log`, because a
-  bare JSON `PASS` cell cannot be audited for any of this.
+  line is `child report uid=0 euid=0 …` on a real uid-2000 run (the plant
+  writes both real and effective uid). A run that still wakes with
+  `euid=2000` means the `euid` plant did not land and the exploit fell back
+  to `setuid(0)`; the parent logs `[!] euid plant missed; fell back to
+  setuid(0)`. A `gate_verify()` that pattern-matches `resuid=0/0/0` reports
+  `FAIL(no-report)` for a run in which the exploit worked. Grep the
+  transcript for `runhigh: uid=2000 euid=2000 gid=2000` first; if it says
+  `uid=0`, the drop is missing (an older `runhigh` in the port tree only
+  raised `RLIMIT_NOFILE`) and the whole gate is void. Accept `uid=0 euid=0`
+  as a wake value only alongside that `runhigh` line. `mass.py` now refuses a
+  root harness outright (`FAIL(root-harness)`) and always writes the passing
+  transcript to `logs/<release>.f11-pass.log`, because a bare JSON `PASS`
+  cell cannot be audited for any of this.
 
   **`hit=1` proves the reclaim, not the write.** `scan_reclaim()` sets `hit`
   when a spray thread's `page_alloc` took the victim pfn after a `page_free`.
@@ -785,13 +791,19 @@ Known harness artefacts (not profile faults): run `mass.py` at `-j 2` on a
 (`posix_cpu_timers_exit` → `rb_next`) at ~10%; 0/40 when not oversubscribed.
 F11 is the only gate that arms the spray — retry it once and record both
 attempts. The plant now verifies its own result: after each `run_plant()` the
-parent reads the child's real uid from `/proc/<pid>/status` and retries the
-whole plant with a fresh pool (up to six attempts, `plant attempt n/6`) until
-it is actually 0. `r.ok` alone only proves the slab was reclaimed and the
-zombie reaped — the free can land after the phase-1 burst, i.e. after the
-stale `rb_erase` has already passed, and the page gets recycled without the
-payload write landing. `plant n left child uid=…; retrying` is expected; six
-failures are not.
+parent reads the child's `/proc/<pid>/status` and retries the whole plant
+with a fresh pool (up to six attempts, `uid plant attempt n/6`, then
+`euid plant attempt n/6`) until the word is actually 0. Two words are
+written into the live cred: `uid`+`gid` and `euid`+`egid`. The child then
+execs without any credential syscall, which is required on vendor builds
+whose root guard kills a task that raises euid through `setuid` (the kill is
+silent: no child report, `child exit status=0`, and the run looks like a
+lost plant). `r.ok` alone only proves the slab was reclaimed and the zombie
+reaped — the free can land after the phase-1 burst, i.e. after the stale
+`rb_erase` has already passed, and the page gets recycled without the payload
+write landing. `uid plant n left child uid=…; retrying` and
+`euid plant n left child euid=…; retrying` are expected; six failures are
+not.
 
 Stop before retrying if F8 printed an event id outside 1..1024 — classically
 `page_free=1701669690`. The discover loop stores `type` as `u32(...) & 0xffff`
@@ -984,13 +996,28 @@ re-check all five rules; the safe answer is almost always
 `fork()` first — `copy_creds()` gives the worker `cred == real_cred` and a
 real SELinux blob.
 
+**Do not call `setuid()` in the zero/shell child either when the plant can
+write `euid`.** BBK vendor builds (OPPO secureguard, and the same family on
+vivo/iQOO) hook the credential syscalls and kill a task that raises euid from
+a non-root caller; the kill is silent, so the parent sees
+`child report missing` + `child exit status=0` and the run is misread as a
+lost plant. The zero endgame therefore writes two words into the live cred
+while the child is blocked: `cred+cred_uid_off` (`uid`,`gid`) and
+`cred+cred_euid_off` (`euid`,`egid`). The child wakes with euid 0, skips
+`setuid(0)`, and `execve` grants the full capability set through
+`handle_privileged_root()` because `euid == 0`. The saved uid stays 2000, so
+`resuid=0/0/2000` is unchanged. `setuid(0)` remains only as a fallback when
+the euid write did not land.
+
 The plant is not proven by a reaped zombie (`r.ok`): if the free lands after
 the phase-1 burst, the slab can be recycled again *after* the stale
-`rb_erase` passed, so nothing wrote the payload. The parent reads the child's
-real uid from `/proc/<pid>/status` after each plant and retries the whole
-plant with a fresh pool, up to six attempts, until it is actually 0. A
-`plant n left child uid=…; retrying` line is a recoverable miss; six failures
-point at spray/timing, not at the cred offsets.
+`rb_erase` passed, so nothing wrote the payload. The parent reads the word it
+wrote back from `/proc/<pid>/status` after each plant (real uid for the first
+word, effective uid for the second) and retries the whole plant with a fresh
+pool, up to six attempts each, until it is 0. A
+`uid plant n left child uid=…; retrying` or `euid plant n left child euid=…;
+retrying` line is a recoverable miss; six failures point at spray/timing, not
+at the cred offsets.
 
 Still hardcoded in the source (re-check per family, do not blindly trust):
 `NTIMERS`/`VICTIM_IDX` (4096/2048), `PREFILL_TIMERS`, the `-7` on
@@ -1010,7 +1037,7 @@ Grep the log; each line maps to one cause.
 | `no call_site has low21 … (conf timer_site=…)` followed by `observed call_site=… low21=…` | the profile's `timer_site` belongs to another image; same `uname -r` is not enough (the low21 is KASLR-invariant, so this is a text-layout difference, not a bad slide) | port that device's boot.img (F3) — the observed `low21` narrows it to a known build; never relax the filter, the same value anchors the slide |
 | `N kmem_cache_alloc records …, none with bytes_req == bytes_alloc == …` | the trace works but `posix_timers_cache` has another object size | re-derive `timer_alloc` from `sizeof(struct k_itimer)`; compare `obj=` in the slabinfo line |
 | `the trace holds no kmem_cache_alloc record for pid …` | the `kmem:kmem_cache_alloc` event is not recording (tracefs instance without the event, or the enable write was rejected) | the binary now retries through `events/kmem/<event>/enable`; if it persists, check the tracefs instance |
-| `[!] kmem:… is not enabled (…)` | both the `rss_stat` trigger and the event's own `enable` file were rejected | check that `TR` is the instance the exploit reads and that the event exists |
+| `[!] kmem:… is not enabled (…)` | the event's `enable` file was **readable** and did not say `1` after both the `rss_stat` trigger and a direct write. A denied read is not this row: tracefs creates `enable` 0440 root on vendor builds and the exploit runs as shell, so the readback is skipped and the capture is the evidence | check that `TR` is the instance the exploit reads and that the event exists; a real refusal means the event is off |
 | `[!] cannot pin to cpu N (…)` | the shell cpuset does not contain the trigger CPU; tracing it would read an empty buffer and look like a bad profile | the binary traces an allowed CPU instead; record which one |
 | `victim index missing` | `NTIMERS` too low, slab order changed | re-derive geometry |
 | `bad base` | `linear_min/max` wrong for the VA layout | fix from the new layout |
@@ -1021,12 +1048,13 @@ Grep the log; each line maps to one cause.
 | `[ids] page_alloc=A page_free=B` with A and B adjacent but **swapped**, then `[base] made=512 site=<nonzero> slide=… best=0 count=0` and `[+] slab geometry confirmed by slabinfo` | `discover_page_types()` used to take the id pair of the single pfn with the most records. Direct reclaim run in the faulting task's own context frees a page cache page (`common_pid` is that task), the next fault is handed the same pfn, and `munmap` frees it again: three records, free→alloc→free. That pfn outvoted the ~1024 ordinary two-record pfns, so `g_t_page_alloc` held the `mm_page_free` id (318 on 6.18.21; `mm_page_alloc` is 320). The calibration burst only allocates, so `vote_base()` matched nothing. `site` nonzero plus a slabinfo match is what separates it from a wrong `timer_site` | fixed: the pair is voted by how many pfns agree, and `events/kmem/<event>/id` is used when readable (tracefs creates it `0440 root:root`). `[!] page event ids: capture voted … tracefs says …` names a disagreement; re-run the run under less memory pressure instead of editing the profile |
 | `no zombie` | killer race lost | check the `CLOCK_THREAD_CPUTIME_ID` path |
 | `cred writes did not land` | wrong `cred_uid_off` | re-derive |
-| `setuid(0) failed` | caps missing → `fake_caps_off` wrong | re-derive |
+| `not euid 0; not running a shell` | neither the euid plant nor the `setuid(0)` fallback produced euid 0 | check `cred_euid_off` in the conf (must be `cred_uid_off + 0x10`) |
+| `child died before it could report` + `child exit status=0` | the child was killed inside the credential endgame without a signal exit. On BBK/vivo builds this is a vendor root guard (secureguard family) reacting to a `setuid`-style transition; the current binary avoids it by planting `euid`, so seeing it means the binary is old or the euid plant missed and the fallback ran | use a binary with the two-word endgame; if it persists, the guard is triggered by something else — collect the bundle |
 | `KSU_STALE` | module uapi ≠ manager uapi | reboot, matching manager |
 | `KSU_MISSING` | no manager / `ksu_kmi` wrong | fix `ksu_kmi` |
 | `conf release prefix mismatch` | banner ≠ profile | correct port or new conf — never bypass |
 | `[force] conf release mismatch: … - running anyway` | `--force` was on, so the profile's release does not match this kernel and the run continued deliberately. Not a defect in the profile file; the gate did its job and was skipped | turn `--force` off (Settings → Kernel profile) to see the refusal again; a plain `conf release mismatch` with no `[force]` prefix is the real thing |
-| `plant n left child uid=…; retrying` | reaped but the stale erase missed the payload (free landed late) | expected; fresh-pool retry handles it — check spray/timing if all 6 fail |
+| `uid plant n left child uid=…; retrying` / `euid plant n left child euid=…; retrying` | reaped but the stale erase missed the payload (free landed late) | expected; fresh-pool retry handles it — check spray/timing if all 6 fail |
 | `[!] slab geometry mismatch: conf order=… slabinfo order=…` | SLUB chose a different order than the conf | calibration used the slabinfo geometry; record the finding and, if it is stable, write the real `slab_order`/`slab_size` into the conf |
 | `victim offset … is not a multiple of timer_alloc` | `slab_size` is not the kernel's real slab size, so the object sits in the other half of the block | trust `[+] slab geometry confirmed by slabinfo`; if the conf and slabinfo disagree, fix the conf |
 | `slabinfo unreadable; address periodicity says order=…` | shell lacks DAC permission/supplementary `log`, or SELinux denies `proc_slabinfo` (the kernel normally creates the file `0400`) | the order was derived from timer addresses; audit the complete access chain and confirm the derived order matches the conf |

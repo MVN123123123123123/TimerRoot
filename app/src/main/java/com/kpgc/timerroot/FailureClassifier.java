@@ -192,7 +192,16 @@ final class FailureClassifier {
                     "cred writes did not land",
                     "child did not reach euid 0"),
             new Sig("setuid_failed", STRONG, null,
-                    "setuid(0) failed; not running a shell"),
+                    "not euid 0; not running a shell"),
+            /*
+             * A child that dies inside the credential endgame leaves no
+             * report and exits with status 0 (a silent vendor-guard kill,
+             * not a signal). The `require` keeps a healthy run, which does
+             * print `child exit status=0` after the report, out of this.
+             */
+            new Sig("child_died_in_endgame", STRONG, "child exit status=0",
+                    "child report missing",
+                    "child died before it could report"),
             new Sig("shell_exec_failed", STRONG, null,
                     "shell exec failed errno="),
             new Sig("samsung_domain_failed", STRONG, null,
@@ -209,7 +218,7 @@ final class FailureClassifier {
 
             // ---- racy: the exploit itself retries these.
             new Sig("plant_exhausted", RACY, null,
-                    "no successful plant"),
+                    "no successful plant", "no euid plant"),
             new Sig("plant_no_zombie", RACY, null,
                     "no zombie; holding child"),
             new Sig("plant_exec_succeeded", RACY, null,
@@ -223,7 +232,7 @@ final class FailureClassifier {
             new Sig("fake_cred_spill", RACY, null,
                     "fake cred spills"),
             new Sig("plant_uid_not_zero", RACY, null,
-                    "left child uid="),
+                    "left child uid=", "left child euid="),
             new Sig("plant_io_failed", RACY, null,
                     "pipe failed", "fork failed", "ack failed",
                     "exec tid not received", "timer go failed",

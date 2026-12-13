@@ -1175,6 +1175,13 @@ def derive(args):
         raise DeriveError(f"cred.uid at 0x{cred_uid_off:x} but usage is "
                           f"{usage_width} bytes; profile would break the "
                           f"selfcheck invariant")
+    # The zero endgame writes uid+gid and euid+egid as two 8-byte words, so
+    # cred.euid has to be cred.uid + 0x10 (uid, gid, suid, sgid in between).
+    # CONFIG_DEBUG_CREDENTIALS would move uid and is already rejected above.
+    if cred_euid_off != cred_uid_off + 0x10:
+        raise DeriveError(f"cred.euid at 0x{cred_euid_off:x}, expected "
+                          f"0x{cred_uid_off + 0x10:x} (cred.uid + 0x10); "
+                          f"the two-word credential write would miss euid")
 
     cap_fields = [f for f in ('cap_inheritable', 'cap_permitted',
                               'cap_effective', 'cap_bset', 'cap_ambient')
