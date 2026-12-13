@@ -20,11 +20,11 @@ final class AppTitleView extends TextView {
 
     /** Light icy body of the pal, the rim colour. */
     static final int LIGHT_BLUE = 0xFFB7E3FA;
-    /** Dark blue of the ears and markings, the body colour. */
-    static final int DARK_BLUE = 0xFF2F5FA8;
+    /** Mid blue of the ears and markings, the body colour. */
+    static final int BODY_BLUE = 0xFF3D74C5;
 
     /** Extra body thickness, as a fraction of the text size. */
-    private static final float INFLATE = 0.07f;
+    private static final float INFLATE = 0.09f;
     /** Rim thickness, as a fraction of the text size. */
     private static final float RIM = 0.03f;
 
@@ -43,7 +43,7 @@ final class AppTitleView extends TextView {
         bodyPaint.setStyle(Paint.Style.FILL_AND_STROKE);
         bodyPaint.setStrokeJoin(Paint.Join.ROUND);
         bodyPaint.setStrokeCap(Paint.Cap.ROUND);
-        bodyPaint.setColor(DARK_BLUE);
+        bodyPaint.setColor(BODY_BLUE);
     }
 
     static Typeface typeface(Context context) {
