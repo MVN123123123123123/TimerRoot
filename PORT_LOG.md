@@ -3770,3 +3770,15 @@ boot 74: **55 pass every gate** — 54 of the 66 generic profiles plus one
 `slabinfo=BOOT-FAIL`, and 12 generic plus 63 `samsung-*` profiles report
 `kernel not in workspace`; both are artifacts absent from this machine, not
 regressions. `logs/mass-gki172-full.json` has the details.
+
+Re-swept on 2026-12-13 after the credential endgame changed to two in-place
+zero writes (`uid`/`gid`, then `euid`/`egid`, `timer` sha256
+`31ed0726fad1ae8a8a71c0ef16872e0f0c1173d2d160a3f1fc565fb5d79a6c64`): 86
+profiles with a bootable Image ran and 83 passed F7–F11. The other three are
+not regressions — `CPH2831` hit the documented `posix_cpu_timers_exit` →
+`rb_next` race panic (passed on a standalone rerun), `lhasa` lost the write on
+a thin 2 000-send burst (`hit=1`, `send ok` far below the 5 000–6 000 a landing
+attempt shows), and the `V2571A` draft exits in init before the first gate.
+The V70 FE build (`ab16631367`) passes with `child report uid=0 euid=0
+setuid(0)=0 errno=0 resuid=0/0/2000` and `setuid(0) not issued: euid was
+planted`.

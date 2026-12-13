@@ -775,7 +775,13 @@ Gates (each prints its evidence in the log):
   `hit=1`/`permissive done`/`EXIT status=0` as "the primitive works" — the
   only proof is the readback (`resuid=0/…` for the zero-write, or the
   `sysctl_perf_event_paranoid` flip for `permissive`). This is how the four
-  config-blocked profiles look: every plant reports a hit, none lands.
+  config-blocked profiles look: every plant reports a hit, none lands. A thin
+  burst is the other cause: read `send ok` in the `burst hit=1` line. On the
+  6.18.21 profiles a landing attempt shows 5 000–6 000, while 2 000–3 000
+  lands nothing even though the hit, reap and write all report success — the
+  erase runs before enough payload copies are in flight. Those profiles are
+  a coin flip at the six-attempt budget, so retry the gate before treating a
+  `left child uid=2000` as a profile fault.
 
   **Verify the `pcp reclaim go` line exists before trusting a transcript.**
   `pcp_free = 1` profiles gate the burst on `/proc/slabinfo`
