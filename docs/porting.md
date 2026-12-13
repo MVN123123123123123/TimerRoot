@@ -888,6 +888,13 @@ Then, on the device:
 
 Report the measured rate when you have it, not the hoped-for one.
 
+`timer fake` finds the manager before it plants: it asks `cmd package path`
+for each package in `KSU_MANAGER_PACKAGES[]`, checks for an executable
+`lib/arm64*/libksud.so`, and bakes `KSUD`/`PKG`/`APK` into
+`/data/local/tmp/ksu_stage.sh`. The fake-cred worker has a negative real uid
+and no usable caps, so it cannot run `pm` or list `/data/app` itself. A new
+manager goes in that array and in the `PKGS` list of `write_ksu_script()`.
+
 ---
 
 ## Samsung profiles in brief
@@ -912,6 +919,13 @@ run on a fresh pool. In the `fake` child, `fork()` before any `setuid()`:
 `task->cred` is fake while `task->real_cred` is original, and `commit_creds()`
 will `BUG_ON` on the mismatch. `copy_creds()` gives the worker a matching pair
 and a real SELinux blob.
+
+The uid/euid repair is required on the plain `fake` path too, not only under
+`--samsung`. With a 4-byte `cred.usage`, `uid` sits at `cred+0x4` and the
+64-bit word `rb_set_parent_color()` stores at `cred+0` leaves `uid` holding
+the high 32 bits of a kernel pointer; `execve` treats that as a setuid
+transition and zeroes the permitted/effective capabilities, so
+`ksud late-load` exits 0 and loads nothing.
 
 ---
 

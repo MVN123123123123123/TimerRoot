@@ -994,6 +994,15 @@ would be clobbered with `high32(dest) = 0xffffff88`. On a new cred layout,
 re-check all five rules; the safe answer is almost always
 `node[0x10] + 8` with `uid` repaired afterwards.
 
+With a 4-byte `usage`, `uid` sits at `cred+0x4`, so the 64-bit word
+`rb_set_parent_color()` stores at `cred+0` leaves `uid` holding the high 32
+bits of a kernel pointer (`0xffffff88…`, read back as a negative uid), not 0.
+That uid turns `execve` into a setuid transition: `cap_bprm` intersects the
+permitted set, the child keeps `CapPrm=CapEff=0`, and `ksud late-load` exits 0
+without loading. Repair `uid` and `euid` after the erase on **every** fake-cred
+path, not only the Samsung one. The clobber comes from the erase's addresses,
+not from the cred layout, so re-deriving offsets will not remove it.
+
 `usage` is set to 1 so `rb_next` stops at the fake cred's NULL parent. Do not
 "fix" it to the low 32 bits of the address.
 

@@ -1773,8 +1773,21 @@ public class MainActivity extends Activity {
             text.setTextColor(cOnSurface);
             row.addView(text, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            row.addView(compactButton("Restore",
-                    v -> confirmRestoreBackup(id, label)));
+            MaterialButton restore = compactButton("Restore",
+                    v -> confirmRestoreBackup(id, label));
+            /*
+             * compactButton() asks for MATCH_PARENT width, which is right for
+             * a standalone button but would eat the whole row here and leave
+             * the label zero-width (and measured absurdly tall).  Give it its
+             * own wrap-content params before adding it.
+             */
+            LinearLayout.LayoutParams restoreParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            restoreParams.leftMargin = dp(12);
+            restore.setLayoutParams(restoreParams);
+            row.addView(restore);
             backupList.addView(row);
             backupList.addView(spacer(8));
         }
