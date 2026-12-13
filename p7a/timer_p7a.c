@@ -4036,13 +4036,13 @@ static void print_usage(const char *argv0)
  * timer without being updated itself.  Older apps start the binary without
  * --conf (and without --protocol), which would otherwise make it run a plant
  * with the wrong/absent kernel profile.  Refuse loudly instead so the log the
- * old app displays tells the user to update TimerRoot.
+ * old app displays tells the user to update Chillet's Laboratory.
  */
 static void old_app_notice(int app_protocol)
 {
     logf("\n");
     logf("============================================================\n");
-    logf("[!] BREAKING CHANGE: TimerRoot app is too old\n");
+    logf("[!] BREAKING CHANGE: Chillet's Laboratory app is too old\n");
     logf("[!] OLD_APP_DETECTED app_protocol=%d required=%d\n",
          app_protocol, APP_PROTOCOL);
     /*
@@ -4055,7 +4055,7 @@ static void old_app_notice(int app_protocol)
     logf("must be started with --conf and --protocol. The app that started\n");
     logf("it did not, so it predates the conf-driven update.\n");
     logf("\n");
-    logf("Update TimerRoot to the latest version, then install the exploit\n");
+    logf("Update Chillet's Laboratory to the latest version, then install the exploit\n");
     logf("again with \"Download exploit\" (or Prepare).\n");
     logf("Refusing to run without a profile: doing so could panic the kernel.\n");
     logf("============================================================\n");

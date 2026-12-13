@@ -222,7 +222,7 @@ public final class DiagnosticsTest {
         };
 
         RunDiagnostics.offer(c, "conf release mismatch", false, "shell", "z.conf", "deadbeef");
-        LogBundle.Saved saved = LogBundle.build(c, service, "12:00:00  TimerRoot ready\n");
+        LogBundle.Saved saved = LogBundle.build(c, service, "12:00:00  Chillet's Laboratory ready\n");
         check("the bundle reports its size", saved.bytes > 1000, true);
         check("the bundle falls back without MediaStore", saved.publicLocation(), false);
         check("the fallback names a real file", saved.file != null && saved.file.isFile(), true);

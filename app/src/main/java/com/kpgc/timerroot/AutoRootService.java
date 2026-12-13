@@ -200,7 +200,7 @@ public class AutoRootService extends Service {
             AutoRoot.stage(this, "the restart left no recorded result",
                     AutoRoot.STAGE_RUNNING);
             if (!AutoRoot.isEnabled(this)) {
-                finish("Auto-root is off", "Enable it in TimerRoot first.", false);
+                finish("Auto-root is off", "Enable it in Chillet's Laboratory first.", false);
                 return;
             }
             startShizukuEarly();
@@ -211,7 +211,7 @@ public class AutoRootService extends Service {
         }
         AutoRoot.stage(this, last, AutoRoot.STAGE_OK);
         if (!AutoRoot.isEnabled(this)) {
-            finish("Auto-root is off", "Enable it in TimerRoot first.", false);
+            finish("Auto-root is off", "Enable it in Chillet's Laboratory first.", false);
             return;
         }
         startShizukuEarly();
@@ -298,7 +298,7 @@ public class AutoRootService extends Service {
         SharedPreferences prefs = AutoRoot.prefs(this);
         if (!prefs.getBoolean(AutoRoot.KEY_ENABLED, false)) {
             log("auto-root is disabled, stopping");
-            finish("Auto-root is off", "Enable it in TimerRoot first.", false);
+            finish("Auto-root is off", "Enable it in Chillet's Laboratory first.", false);
             return;
         }
         boolean restarted = AutoRoot.consumeRestart(this);
@@ -553,7 +553,7 @@ public class AutoRootService extends Service {
             permission = -1;
         }
         if (permission != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            return "Shizuku permission is not granted - open TimerRoot and allow it once";
+            return "Shizuku permission is not granted - open Chillet's Laboratory and allow it once";
         }
 
         show("Auto-root", "binding the shell user service...");
@@ -1618,7 +1618,7 @@ public class AutoRootService extends Service {
                 return;
             }
             wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
-                    "TimerRoot:auto-root");
+                    "ChilletLab:auto-root");
             wakeLock.setReferenceCounted(false);
             /*
              * Covers the whole chain: the shell stage is bounded at 300 s and

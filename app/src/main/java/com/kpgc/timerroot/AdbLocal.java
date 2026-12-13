@@ -91,7 +91,7 @@ final class AdbLocal {
                 Packet packet = read(in, socket, deadline);
                 if (packet == null) {
                     result.error = keySent
-                            ? "adbd did not accept TimerRoot's key"
+                            ? "adbd did not accept the Chillet's Laboratory key"
                             : "adb handshake timed out";
                     result.needsAuthorization = keySent;
                     return result;
@@ -109,7 +109,7 @@ final class AdbLocal {
                                 concat(ascii(AdbKey.publicKeyLine(publicKey)), (byte) 0));
                         keySent = true;
                     } else {
-                        result.error = "adbd rejected TimerRoot's key";
+                        result.error = "adbd rejected the Chillet's Laboratory key";
                         result.needsAuthorization = true;
                         return result;
                     }

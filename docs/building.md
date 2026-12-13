@@ -1,6 +1,6 @@
 # Building
 
-TimerRoot has two build products: the Android app (`TimerRoot.apk`) and the
+Chillet's Laboratory has two build products: the Android app (`ChilletsLab.apk`) and the
 native exploit (`timer`). The app is a normal Gradle project; the exploit is
 built with the NDK. For installing the finished artifacts see
 [Installation](installation.md).
@@ -51,11 +51,11 @@ copy such as `/tmp/timer.c` — yields a different binary even with identical
 flags:
 
 ```bash
-cd /path/to/TimerRoot          # the source path must be relative, as in CI
+cd /path/to/chillets-laboratory          # the source path must be relative, as in CI
 NDK=/opt/android-sdk/ndk/29.0.14206865
 CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang
 "$CC" -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -g -static -pthread \
-  -fdebug-compilation-dir=/home/runner/work/TimerRoot/TimerRoot \
+  -fdebug-compilation-dir=/home/runner/work/chillets-laboratory/chillets-laboratory \
   -fdebug-prefix-map=$NDK=/usr/local/lib/android/sdk/ndk/29.0.14206865 \
   -o timer p7a/timer_p7a.c
 sha256sum timer
@@ -111,8 +111,8 @@ BT="$ANDROID_SDK_ROOT/build-tools/36.0.0"
 "$BT/zipalign" -f -p 4 unsigned.apk aligned.apk
 "$BT/apksigner" sign --ks release.jks --ks-pass "pass:$KS_PASS" \
   --key-pass "pass:$KEY_PASS" --ks-key-alias "$ALIAS" \
-  --out TimerRoot.apk aligned.apk
-"$BT/apksigner" verify --print-certs TimerRoot.apk
+  --out ChilletsLab.apk aligned.apk
+"$BT/apksigner" verify --print-certs ChilletsLab.apk
 ```
 
 Android refuses to update an install signed with a different key. Use the same
@@ -138,7 +138,7 @@ The script:
 - zipaligns and signs with a generated debug keystore.
 
 Parameters: `-Sdk`, `-ShizukuApi`, `-Out`, `-VersionCode` (default 41) and
-`-VersionName` (default `0.41`). Output is `build/TimerRoot.apk`.
+`-VersionName` (default `0.41`). Output is `build/ChilletsLab.apk`.
 
 
 ## CI release workflow
@@ -154,12 +154,12 @@ the workflow itself, and on manual dispatch. It:
 3. builds the release APK with Gradle;
 4. zipaligns and signs it with the repository secrets when
    `KEYSTORE_BASE64` is set, otherwise with a throwaway key;
-5. uploads `timer`, `timer_p7a`, `timer_p7a.c` and `TimerRoot.apk` to the
+5. uploads `timer`, `timer_p7a`, `timer_p7a.c` and `ChilletsLab.apk` to the
    fixed release tag `bingchiling`.
 
 The tag is fixed so the app's download URL never changes; only the assets are
 replaced. The app fetches
-`https://github.com/MVN123123123123123/TimerRoot/releases/download/bingchiling/timer`.
+`https://github.com/MVN123123123123123/chillets-laboratory/releases/download/bingchiling/timer`.
 Stable builds compare that asset's hash with the installed binary and show a
 Home reminder when they differ. `.github/workflows/beta-timer.yml` patches
 `BinaryUpdateChecker.BINARY_UPDATE_CHECK` to false, since the beta channel

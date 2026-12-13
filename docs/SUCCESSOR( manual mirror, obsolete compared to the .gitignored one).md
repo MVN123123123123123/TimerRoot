@@ -1,6 +1,6 @@
-# TimerRoot successor candidate — December 2026
+# Chillet's Laboratory successor candidate — December 2026
 
-Scope: find a new Linux kernel bug that can replace TimerRoot's
+Scope: find a new Linux kernel bug that can replace the Chillet's Laboratory
 temporary-root primitive (CVE-2026-98260, POSIX CPU timer UAF) now that
 ACK carries the fix. "Future-proof" = present on the *current* ACK
 branch tips, reachable from an unprivileged process on stock Android
@@ -430,7 +430,7 @@ Reachability facts, all verified:
 
 ### 4.4 Primitive assessment (honest)
 
-This is a **stack-frame use-after-free**, not a slab UAF like TimerRoot.
+This is a **stack-frame use-after-free**, not a slab UAF like Chillet's Laboratory.
 The values written are constrained:
 
 1. `x->done++` — a 32-bit increment at the stale stack offset.
@@ -458,7 +458,7 @@ The most realistic paths to a root primitive:
   drop-in primitive.
 
 Verdict: the bug is a clean, durable, trivially reachable **UAF**, but
-turning it into TimerRoot's controlled 64-bit write is research-grade.
+turning it into the Chillet's Laboratory controlled 64-bit write is research-grade.
 It should be treated as a *reachable trigger + weak write* until a
 weaponization is demonstrated. If the goal requires a strong write
 primitive immediately, use the alternates in section 5.
@@ -543,7 +543,7 @@ corruption only on the `execve` path).
   `mm->futex_batches`, so `futex_ref_drop()` can free the old hash while
   a reader still holds it. Stale `futex_hash_bucket`/plist nodes in a
   freed slab — the same "stale list node in a freed slab" flavour as
-  TimerRoot, and the strongest *slab* primitive here.
+  Chillet's Laboratory, and the strongest *slab* primitive here.
 - Reachable unprivileged via `futex` + `PR_FUTEX_HASH` (`78`);
   `CONFIG_FUTEX_PRIVATE_HASH` defaults `y` (`init/Kconfig`).
 - Not present in 6.1/6.6/6.12 code; therefore not testable on the

@@ -143,7 +143,7 @@ final class BinaryUpdateChecker {
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(20000);
             connection.setInstanceFollowRedirects(true);
-            connection.setRequestProperty("User-Agent", "TimerRoot-BinaryUpdateChecker");
+            connection.setRequestProperty("User-Agent", "ChilletLab-BinaryUpdateChecker");
             connection.setRequestProperty("Accept", "application/vnd.github+json");
 
             int code = connection.getResponseCode();

@@ -1,14 +1,14 @@
 # Auto-root research
 
 Goal: after a real reboot (not a soft restart), get from "device booted" to
-"TimerRoot has a root shell" with no user interaction.
+"Chillet's Laboratory has a root shell" with no user interaction.
 
 Target stack as requested:
 
 1. Shizuku starts automatically on boot.
 2. Shizuku works without Wi-Fi if possible.
-3. TimerRoot pairs with / binds to Shizuku automatically.
-4. TimerRoot starts the exploit.
+3. Chillet's Laboratory pairs with / binds to Shizuku automatically.
+4. Chillet's Laboratory starts the exploit.
 
 This document records what Android and Shizuku actually allow, and the three
 architectures that work. It ends with the implementation plan I recommend for
@@ -20,7 +20,7 @@ this repository.
 
 | Situation | Zero-touch boot? |
 | --- | --- |
-| Device already rooted (KernelSU / APatch / Magisk) | **Yes.** Shizuku root mode already does this; TimerRoot only needs a boot receiver + retry. |
+| Device already rooted (KernelSU / APatch / Magisk) | **Yes.** Shizuku root mode already does this; Chillet's Laboratory only needs a boot receiver + retry. |
 | Unrooted, Wi-Fi on + trusted network, Shizuku already paired and granted `WRITE_SECURE_SETTINGS` | **Yes, today, no code** (Shizuku's own boot receiver). |
 | Unrooted, Wi-Fi off / never connected | **Not with stock Shizuku.** Its ADB boot path finds the port via mDNS, which needs a real network. Port is random per boot and is not readable by an app. |
 | Unrooted, never bootstrapped at all | **Impossible.** No app can obtain `shell` without either root or an ADB key already in `/data/misc/adb/adb_keys`. This is the Android security boundary, not a missing feature. |
@@ -31,7 +31,7 @@ so it costs the user exactly one manual run.
 
 Recommended path: during that first manual root session, install a *persistent
 localhost ADB channel* (`persist.adb.tcp.port=5555` + the app's own public key in
-`adb_keys`). From then on TimerRoot connects to `127.0.0.1:5555`, starts Shizuku
+`adb_keys`). From then on Chillet's Laboratory connects to `127.0.0.1:5555`, starts Shizuku
 with its own starter, binds, and runs the exploit — no Wi-Fi, no PC, no patched
 Shizuku. See §6.
 
@@ -199,13 +199,13 @@ binary blob — adbd passes it straight to the confirmation dialog. ~40 lines
 with `BigInteger`. Verified byte-identical to a real `adbkey.pub`.
 
 If writing `adb_keys` directly is undesirable, the alternative is to append
-nothing and let TimerRoot connect once to `:5555` with an unknown key; adbd
+nothing and let Chillet's Laboratory connect once to `:5555` with an unknown key; adbd
 shows the normal "Allow USB debugging?" dialog and writes the key itself on
 "Always allow". The app still has to build the same public key blob, so the
 code is the same; the only difference is one user tap.
 
 Result: on every later boot, `adbd` listens on `tcp:5555` even with no Wi-Fi
-and no cable, and TimerRoot's key is already trusted.
+and no cable, and the Chillet's Laboratory key is already trusted.
 
 ### 6.2 Every boot (no user interaction, no Wi-Fi)
 
@@ -251,7 +251,7 @@ silently turn itself off when Wi-Fi changes.
 **C. Fork Shizuku, replace `AdbMdns` with a loopback scan.** ~50 lines, keeps
 Shizuku's own key/pairing. But it means shipping and re-signing Shizuku, users
 must uninstall the official app, re-pair, and re-grant permissions. Only worth
-it if TimerRoot must not own an ADB key.
+it if Chillet's Laboratory must not own an ADB key.
 
 **D. In-app wireless pairing (SPAKE2) + TLS + loopback port scan.** No
 first-root and no PC, but ~1.5–2k lines (or vendoring `dadb`, which is Kotlin)
@@ -262,7 +262,7 @@ volatile), so it cannot help on later boots.
 
 ---
 
-## 7. TimerRoot implementation plan (Phase 1)
+## 7. Chillet's Laboratory implementation plan (Phase 1)
 
 Files:
 
@@ -365,12 +365,12 @@ State to keep in device protected prefs:
 Rooted device (easiest):
 
 1. Install Shizuku; start it in root mode; enable "Start on boot".
-2. Grant TimerRoot the Shizuku permission once.
-3. Enable "Auto-root on boot" in TimerRoot.
+2. Grant Chillet's Laboratory the Shizuku permission once.
+3. Enable "Auto-root on boot" in Chillet's Laboratory.
 
 Unrooted device, no-Wi-Fi path (§6):
 
-1. Run the exploit once manually from TimerRoot.
+1. Run the exploit once manually from Chillet's Laboratory.
 2. In the root shell, press "Install auto-root channel" (writes `adb_keys`,
    `persist.adb.tcp.port`, `adb_allowed_connection_time=0`).
 3. Enable "Auto-root on boot" and reboot.
@@ -394,7 +394,7 @@ Measured on the attached device, not inferred from AOSP:
   logged `BootCompleteReceiver` at `19:20:02`, but no `shizuku_server` came
   up; the user launched `StarterActivity` at `19:20:18`. The 3-second
   `AdbMdns` window is too short on Android 17 (and there is no mDNS without
-  Wi-Fi). This is why TimerRoot has to drive the start itself.
+  Wi-Fi). This is why Chillet's Laboratory has to drive the start itself.
 - `adbd` runs as uid 2000 in `u:r:adbd:s0`. `adb tcpip 5555` makes it listen
   on `::`/`0.0.0.0:5555`, and shell can connect to both `127.0.0.1:5555`
   and `::1:5555`. **Restarting adbd kills `shizuku_server`** (the ADB-mode
@@ -449,7 +449,7 @@ Files:
 | `AdbKey.java` | RSA 2048 generation and the exact 524-byte public blob / key line. |
 | `AdbLocal.java` | CNXN/AUTH/OPEN/WRTE/CLSE only; no TLS, mDNS or pairing. |
 | `MainActivity` | Home tab (status, root/KernelSU actions, device details, update banner), Log tab, and a Settings tab for Shizuku, the exploit binary, auto-root, the boot screen, restarts and update checks. |
-| `UpdateChecker.java` | Reads the `TimerRoot.apk` asset's `versionCode` from the GitHub releases API and caches the result; never installs anything. |
+| `UpdateChecker.java` | Reads the `ChilletsLab.apk` asset's `versionCode` from the GitHub releases API and caches the result; never installs anything. |
 | `p7a/timer_p7a.c` | Adds the `permissive` mode: one plant writes `selinux_state`, retried three times. |
 
 Behaviour:
@@ -718,7 +718,7 @@ stage change, so the screen and the notification never disagree.
   `/product`, `/system`, `/oem` and `/apex` paths.
 - It cannot be a true live wallpaper over the keyguard; the activity paints
   its own background instead.
-- It appears when TimerRoot's process starts (`LOCKED_BOOT_COMPLETED`), not
+- It appears when the Chillet's Laboratory process starts (`LOCKED_BOOT_COMPLETED`), not
   during the kernel/init boot animation.
 - It never traps the user: `Hide` finishes the activity and returns to the
   keyguard (so a PIN or pattern can be entered), biometric unlock works while

@@ -42,7 +42,7 @@ import java.util.zip.ZipFile;
  */
 public class UserService extends IUserService.Stub {
 
-    private static final String TAG = "TimerRootService";
+    private static final String TAG = "ChilletLabService";
 
     private static final String BIN = "/data/local/tmp/timer";
     /** The exploit's own output; also read by LogBundle for the issue zip. */

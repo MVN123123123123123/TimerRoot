@@ -1,12 +1,12 @@
 ---
 name: timerroot-kernel-port
-description: Port the TimerRoot exploit (CVE-2026-98260, POSIX CPU timer UAF) to a new arm64 Android/GKI kernel. Re-derive the per-build constants from the factory vmlinux (kallsyms + BTF), write a conf/ profile, validate it statically, then prove it in QEMU and on the device. Use when asked to port, retarget, add a profile for, or re-derive TimerRoot for another kernel build.
+description: Port the Chillet's Laboratory exploit (CVE-2026-98260, POSIX CPU timer UAF) to a new arm64 Android/GKI kernel. Re-derive the per-build constants from the factory vmlinux (kallsyms + BTF), write a conf/ profile, validate it statically, then prove it in QEMU and on the device. Use when asked to port, retarget, add a profile for, or re-derive Chillet's Laboratory for another kernel build.
 version: 4.3
 applies_to: [arm64]
-reference_impl: MVN123123123123123/TimerRoot, p7a/timer_p7a.c
+reference_impl: MVN123123123123123/chillets-laboratory, p7a/timer_p7a.c
 ---
 
-# TimerRoot Port
+# Chillet's Laboratory Port
 
 > For the short, human-readable version of this procedure — the six steps, the
 > numbers you need and why — see [Porting a kernel](docs/porting.md). This file
@@ -1192,7 +1192,7 @@ of record.
     the app offers to pack every log it keeps — the exploit's `timer.log`,
     `timer_last.log`, `timer-shell.log`, the device probe, `soft_restart.log`,
     `ksu_enforce.log`, the auto-root history, the session log and `logcat` —
-    into one zip under `Downloads/TimerRoot`. Nothing is uploaded by the app;
+    into one zip under `Downloads/ChilletLab`. Nothing is uploaded by the app;
     the user attaches the zip to a new issue themselves. Each file is bounded
     to `RunDiagnostics.MAX_TEXT_CHARS` (120,000 chars, both ends kept when it
     cuts). Addresses, uids, errnos, slab geometry, `call_site` values and the

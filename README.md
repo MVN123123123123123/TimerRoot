@@ -1,6 +1,12 @@
-# TimerRoot (alt name: Chillet's lab)
+# Chillet's Laboratory
 
-smol update: the app will be renamed to the alt name soon. Because, uh it will be a lab for me to test CVE exploit temp roots on Android, not just the current UAF exploit.
+A lab for testing CVE exploit temp roots on Android, not just the current UAF
+exploit. It started as **TimerRoot**, the one-tap app for
+**CVE-2026-98260**, and keeps that exploit while it grows into a place for
+other temp-root and KernelSU late-load research.
+
+The name comes from Chillet, my favourite Pal in Palworld. Nothing deeper
+than that.
 
 **Definitely for Research use only** Use it only on hardware you own or are explicitly
 allowed to modify :)
@@ -13,11 +19,11 @@ gives a root shell in the shell domain, then late-loads **KernelSU**
 
 
 
-![TimerRoot status screen](docs/images/status.png)
+![Chillet's Laboratory status screen](docs/images/status.png)
 
 ## Overview
 
-TimerRoot wraps a conf-driven kernel exploit in an ordinary Android app. The
+Chillet's Laboratory wraps a conf-driven kernel exploit in an ordinary Android app. The
 exploit is in `p7a/timer_p7a.c`; every kernel-specific constant lives in a
 HOCON profile under `conf/`, selected at runtime from `uname -r` and the
 userspace page size. The rest of the repository is the app shell around it:

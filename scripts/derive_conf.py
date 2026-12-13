@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Derive TimerRoot conf constants from a factory kernel Image + vendor_boot.img.
+Derive Chillet's Laboratory conf constants from a factory kernel Image + vendor_boot.img.
 
 Every value this writes is re-derivable by hand with the procedure in SKILL.md
 (F3-F5).  The point of the script is to do the mechanical part - disassembly,
@@ -1530,7 +1530,7 @@ def inspect_samsung(args):
 
 def main():
     ap = argparse.ArgumentParser(
-        description='Derive a TimerRoot conf from a factory kernel Image')
+        description="Derive a Chillet's Laboratory conf from a factory kernel Image")
     ap.add_argument('--vmlinux', default=None,
                     help='vmlinux ELF (vmlinux-to-elf output) with symbols; '
                          'reconstructed from --image/--boot-img when omitted')

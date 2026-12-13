@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TimerRoot"
+rootProject.name = "ChilletsLaboratory"
 include ':app'

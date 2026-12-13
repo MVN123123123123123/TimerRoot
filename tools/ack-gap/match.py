@@ -16,7 +16,7 @@ script decides "taken" or "not taken" by three independent tests:
            which is how long-lived BACKPORTs record their origin.
 
 Anything failing all three is a *gap*: a fix the branch does not have. That is
-the exploitable window a future-proof TimerRoot port lives in — but only if the
+the exploitable window a future-proof Chillet's Laboratory port lives in — but only if the
 bug is reachable without privileges, which is what the score decides.
 
 `--area` narrows to the subsystems an unprivileged process can actually reach

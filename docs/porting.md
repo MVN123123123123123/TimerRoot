@@ -1,4 +1,4 @@
-# Porting TimerRoot to a new kernel
+# Porting Chillet's Laboratory to a new kernel
 
 > **Research use only.** Use this only on hardware you own or are explicitly
 > allowed to modify.
@@ -846,7 +846,7 @@ NDK=/opt/android-sdk/ndk/29.0.14206865
 CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang
 
 "$CC" -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -g -static -pthread \
-  -fdebug-compilation-dir=/home/runner/work/TimerRoot/TimerRoot \
+  -fdebug-compilation-dir=/home/runner/work/chillets-laboratory/chillets-laboratory \
   -fdebug-prefix-map=$NDK=/usr/local/lib/android/sdk/ndk/29.0.14206865 \
   -o timer p7a/timer_p7a.c
 ```

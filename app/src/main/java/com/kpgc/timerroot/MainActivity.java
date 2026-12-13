@@ -67,7 +67,7 @@ import rikka.shizuku.Shizuku;
  */
 public class MainActivity extends Activity {
 
-    private static final String TAG = "TimerRoot";
+    private static final String TAG = "ChilletLab";
     private static final int REQUEST_CODE = 1001;
     private static final int REQUEST_NOTIFICATIONS = 1002;
     private static final int REQUEST_BOOT_MEDIA = 1003;
@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
      * call site, cred layout and task offsets are all different.
      */
     static final String TIMER_URL =
-            "https://github.com/MVN123123123123123/TimerRoot/releases/download/bingchiling/timer";
+            "https://github.com/MVN123123123123123/chillets-laboratory/releases/download/bingchiling/timer";
     private static final String TIMER_TARGET = "target=lynx";
 
     /**
@@ -314,7 +314,7 @@ public class MainActivity extends Activity {
         attachShizukuListeners();
         showTab(0);
         refreshDetails();
-        addLog("TimerRoot ready");
+        addLog("Chillet's Laboratory ready");
         maybeOfferLogBundle();
         updateAutoRootUi();
         updateUpdateUi();
@@ -422,7 +422,7 @@ public class MainActivity extends Activity {
         LinearLayout page = page();
 
         LinearLayout body = scrollBody(page);
-        body.addView(pageHeader("TimerRoot",
+        body.addView(pageHeader("Chillet's Laboratory",
                 "CVE-2026-98260 · root shell & KernelSU"));
 
         body.addView(spacer(20));
@@ -528,7 +528,7 @@ public class MainActivity extends Activity {
         addSection(body, "Shizuku");
         LinearLayout shizuku = paddedCard();
         shizuku.addView(bodyText("Shizuku runs the exploit as the shell user. "
-                + "Start it from its app, then grant TimerRoot access here."));
+                + "Start it from its app, then grant Chillet's Laboratory access here."));
         shizuku.addView(spacer(14));
         shizuku.addView(compactButton("Check & grant access", v -> showShizuku()));
         body.addView(shizuku);
@@ -668,7 +668,7 @@ public class MainActivity extends Activity {
         body.addView(spacer(12));
         body.addView(hintCard("KernelSU's module init forces SELinux back to "
                 + "Enforcing about half a second after it late-loads, which "
-                + "overwrites the exploit's own write. With this on, TimerRoot "
+                + "overwrites the exploit's own write. With this on, Chillet's Laboratory "
                 + "runs setenforce 0 through su and confirms it afterwards. "
                 + "Turn it off to leave the kernel at whatever state KernelSU "
                 + "settles on; the exploit's own permissive write still happens. "
@@ -709,7 +709,7 @@ public class MainActivity extends Activity {
 
         addSection(body, "Logs");
         LinearLayout logsCard = paddedCard();
-        logsCard.addView(bodyText("TimerRoot keeps every log it writes on the"
+        logsCard.addView(bodyText("Chillet's Laboratory keeps every log it writes on the"
                 + " phone. \"Export logs\" packs them into one zip to attach to a"
                 + " GitHub issue, which is how a broken kernel profile or a failed"
                 + " boot gets looked at."));
@@ -752,7 +752,7 @@ public class MainActivity extends Activity {
 
         body.addView(spacer(28));
         TextView footer = new TextView(this);
-        footer.setText("TimerRoot " + versionName() + " · CVE-2026-98260");
+        footer.setText("Chillet's Laboratory " + versionName() + " · CVE-2026-98260");
         footer.setTextColor(cOnSurfaceVariant);
         footer.setAlpha(0.6f);
         footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
@@ -2070,7 +2070,7 @@ public class MainActivity extends Activity {
             toast("Install Shizuku first");
             new MaterialAlertDialogBuilder(this)
                     .setTitle("Shizuku is not installed")
-                    .setMessage("TimerRoot runs the exploit through Shizuku, and"
+                    .setMessage("Chillet's Laboratory runs the exploit through Shizuku, and"
                             + " Shizuku is not on this device.\n\n"
                             + "Install it from github.com/RikkaApps/Shizuku/"
                             + "releases, open it once and give it"
@@ -2134,7 +2134,7 @@ public class MainActivity extends Activity {
      * Asks Shizuku to push its binder again, without the user leaving the app.
      *
      * The server pushes the binder when a pid it has not pushed to before goes
-     * foreground - once per pid. TimerRoot started the server while it was
+     * foreground - once per pid. Chillet's Laboratory started the server while it was
      * already in front, so its own pid never made that transition. Leaving and
      * returning would make one, but Android blocks a backgrounded app from
      * bringing itself back (startActivity, moveTaskToFront and an alarm's
@@ -2175,10 +2175,10 @@ public class MainActivity extends Activity {
         dismissRoundTripDialog();
         roundTripDialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("Shizuku is running")
-                .setMessage("Shizuku has started but has not handed TimerRoot"
+                .setMessage("Shizuku has started but has not handed Chillet's Laboratory"
                         + " access yet, and the automatic reconnect did not"
                         + " take.\n\n"
-                        + "Leave TimerRoot and come back once - home, then the"
+                        + "Leave Chillet's Laboratory and come back once - home, then the"
                         + " app icon or Recents - and it connects on its own:"
                         + " no permission tap, no Shizuku app."
                         + "\n\nThis happens once per start, not on every use.")
@@ -2275,14 +2275,14 @@ public class MainActivity extends Activity {
                 .append("2. use Start via wireless debugging (or pair over USB)\n")
                 .append("3. come back here and press the button again");
         if (result != null && result.needsAuthorization) {
-            message.append("\n\nTimerRoot also has an ADB key waiting to be"
+            message.append("\n\nChillet's Laboratory also has an ADB key waiting to be"
                     + " authorized: it can only be approved from a computer"
                     + " (adb devices) or from the prompt the device shows on"
                     + " its own after a reboot.");
         }
         if (result != null && result.noPath) {
             message.append("\n\n").append(
-                    "Once TimerRoot has a root shell or KernelSU, Settings ->"
+                    "Once Chillet's Laboratory has a root shell or KernelSU, Settings ->"
                             + " Install channel makes this button start Shizuku"
                             + " by itself with no app switch.");
         }
@@ -2484,7 +2484,7 @@ public class MainActivity extends Activity {
                 .setMessage(opening + ".\n\n"
                         + "Export packs every log this app keeps - the exploit's"
                         + " output, the device probe, the boot history and this"
-                        + " session - into one zip in Downloads/TimerRoot.\n\n"
+                        + " session - into one zip in Downloads/ChilletLab.\n\n"
                         + "Then attach the zip to a new issue at "
                         + "github.com/" + UpdateChecker.REPO + "/issues so the"
                         + " profile can be fixed. Serials, IMEIs, MAC addresses"
@@ -3997,7 +3997,7 @@ public class MainActivity extends Activity {
                         + "start as they would on a real boot\n"
                         + "- Every app closes and the lock screen comes back; "
                         + "it takes about a minute\n"
-                        + "- TimerRoot is killed while it runs, so this screen "
+                        + "- Chillet's Laboratory is killed while it runs, so this screen "
                         + "will disappear\n\n"
                         + "Requires KernelSU 3.x for the 'ksud soft-reboot' "
                         + "subcommand.")
@@ -4009,7 +4009,7 @@ public class MainActivity extends Activity {
     /**
      * Stores the user's choice for the post-KernelSU SELinux re-apply. The
      * exploit's own permissive write is unaffected; only the {@code setenforce
-     * 0} that TimerRoot repeats through su is skipped.
+     * 0} that Chillet's Laboratory repeats through su is skipped.
      */
     private void applyKeepPermissive(boolean enabled) {
         AutoRoot.setKeepPermissiveEnabled(this, enabled);
@@ -4277,7 +4277,7 @@ public class MainActivity extends Activity {
                                 + "1. Get a root shell (or just press Install channel)\n"
                                 + "2. Install channel clears SELinux and pins a "
                                 + "persistent localhost ADB port\n"
-                                + "3. Authorize TimerRoot's ADB key once (tap Always allow)\n"
+                                + "3. Authorize the Chillet's Laboratory ADB key once (tap Always allow)\n"
                                 + "4. Reboot\n\n"
                                 + "After that every boot is automatic as soon as the "
                                 + "device is unlocked - Shizuku is started early at the "
@@ -4599,7 +4599,7 @@ public class MainActivity extends Activity {
             try {
                 LogBundle.Saved saved = LogBundle.build(this, svc, session);
                 message = saved.publicLocation()
-                        ? "Saved " + saved.name + " to Downloads/TimerRoot"
+                        ? "Saved " + saved.name + " to Downloads/ChilletLab"
                         + " (" + (saved.bytes / 1024) + " KB). Attach it to a new"
                         + " issue at github.com/" + UpdateChecker.REPO + "/issues"
                         : "Saved " + saved.name + " ("
@@ -4673,7 +4673,7 @@ public class MainActivity extends Activity {
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("application/zip");
             send.putExtra(Intent.EXTRA_STREAM, stream);
-            send.putExtra(Intent.EXTRA_SUBJECT, "TimerRoot log bundle");
+            send.putExtra(Intent.EXTRA_SUBJECT, "Chillet's Laboratory log bundle");
             send.setClipData(ClipData.newRawUri("bundle", stream));
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(send, "Share the log bundle"));
@@ -4786,7 +4786,7 @@ public class MainActivity extends Activity {
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("TimerRoot", logText.getText()));
+                cm.setPrimaryClip(ClipData.newPlainText("Chillet's Laboratory", logText.getText()));
                 addLog("log copied");
             }
         } catch (Throwable t) {

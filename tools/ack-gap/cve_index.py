@@ -27,7 +27,7 @@ CACHE = ROOT / "timerroot-port" / "kernel-intel"
 
 # Directories whose fixes an unprivileged Android process can reach. A bug
 # outside these needs a privileged caller (root daemon, modem, wifi firmware),
-# which is not the TimerRoot model.
+# which is not the Chillet's Laboratory model.
 REACHABLE = {
     "kernel/fork.c", "kernel/exit.c", "kernel/exec_domain.c", "kernel/cred.c",
     "kernel/sys.c", "kernel/signal.c", "kernel/posix-timers.c",

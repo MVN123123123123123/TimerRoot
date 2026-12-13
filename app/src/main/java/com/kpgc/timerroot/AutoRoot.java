@@ -751,7 +751,7 @@ final class AutoRoot {
             }
         } catch (Throwable ignored) {
         }
-        android.util.Log.i("TimerRoot", "auto: " + message);
+        android.util.Log.i("ChilletLab", "auto: " + message);
     }
 
     static String readLog(Context context) {

@@ -145,7 +145,7 @@ final class FailureClassifier {
                     "is not a multiple of timer_alloc"),
             new Sig("binary_old", DETERMINISTIC, null,
                     "does not understand --conf",
-                    "BREAKING CHANGE: TimerRoot app is too old"),
+                    "BREAKING CHANGE: Chillet's Laboratory app is too old"),
             new Sig("binary_rejected", DETERMINISTIC, null,
                     "installed exploit rejected for this kernel",
                     "timer is not installed"),

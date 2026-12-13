@@ -164,9 +164,9 @@ final class LogBundle {
     }
 
     private static String readme(Context context) {
-        return "TimerRoot log bundle\n"
+        return "Chillet's Laboratory log bundle\n"
                 + "====================\n\n"
-                + "This zip was written by TimerRoot " + versionName(context) + ".\n\n"
+                + "This zip was written by Chillet's Laboratory " + versionName(context) + ".\n\n"
                 + "How to use it\n"
                 + "-------------\n"
                 + "1. Open https://github.com/" + UpdateChecker.REPO + "/issues/new\n"
@@ -244,7 +244,7 @@ final class LogBundle {
      */
     private static Saved write(Context context, Map<String, String> entries)
             throws IOException {
-        String name = "timerroot-logs-"
+        String name = "chillets-lab-logs-"
                 + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date())
                 + ".zip";
 
@@ -253,7 +253,7 @@ final class LogBundle {
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
         values.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
         values.put(MediaStore.MediaColumns.RELATIVE_PATH,
-                Environment.DIRECTORY_DOWNLOADS + "/TimerRoot");
+                Environment.DIRECTORY_DOWNLOADS + "/ChilletLab");
         // Held pending until the last byte is written: another app scanning
         // Downloads must not find a zip that is still half an archive.
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);

@@ -71,7 +71,7 @@ final class DeviceProbe {
      */
     static String capture(IUserService service, String confSummary) {
         StringBuilder sb = new StringBuilder();
-        sb.append("== TimerRoot device probe ==\n");
+        sb.append("== Chillet's Laboratory device probe ==\n");
         sb.append("time=").append(STAMP.format(new Date())).append('\n');
         sb.append("boot_id=").append(AutoRoot.bootId()).append('\n');
         sb.append("uid=").append(uid(service)).append('\n');

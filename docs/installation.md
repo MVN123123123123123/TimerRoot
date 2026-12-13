@@ -5,7 +5,7 @@ boot automation. For the project overview see the [README](../README.md);
 for toolchains and signing see [Building](building.md); for kernel/profile
 coverage see [Supported devices](supported-devices.md).
 
-> **Research use only.** Use TimerRoot only on hardware you own or are
+> **Research use only.** Use Chillet's Laboratory only on hardware you own or are
 > explicitly allowed to modify.
 
 ## Prerequisites
@@ -15,7 +15,7 @@ coverage see [Supported devices](supported-devices.md).
   falls back to a different profile: no match means it refuses to run. Check
   with `uname -r`, `getprop ro.product.device` and `getconf PAGESIZE`, then see
   [Supported devices](supported-devices.md).
-- **[Shizuku](https://shizuku.rikka.app/) running.** TimerRoot runs as
+- **[Shizuku](https://shizuku.rikka.app/) running.** Chillet's Laboratory runs as
   `untrusted_app` and cannot read `/sys/kernel/tracing`, so the exploit runs in
   a Shizuku user service as the shell user (`uid 2000`, `u:r:shell:s0`).
 - **A KernelSU manager for the late-load**, unless you only want the temporary
@@ -36,7 +36,7 @@ coverage see [Supported devices](supported-devices.md).
 ## 1. Install the app
 
 Install the APK from the
-[releases page](https://github.com/MVN123123123123123/TimerRoot/releases), or
+[releases page](https://github.com/MVN123123123123123/chillets-laboratory/releases), or
 build it yourself with [Building](building.md). The release tag also carries
 the matching `timer` exploit binary and the app's source snapshot.
 
@@ -49,7 +49,7 @@ Shizuku stops on every reboot, so this is step one each time.
 
 1. Open the **Shizuku** app.
 2. Choose **Start via wireless debugging** and pair with the code shown.
-3. Open **TimerRoot** and allow Shizuku access (**Allow all the time**).
+3. Open **Chillet's Laboratory** and allow Shizuku access (**Allow all the time**).
    The status card turns **Ready**.
 
 **Check & grant access** (Settings) and **Shizuku** (Home, under *Tools*) do
@@ -57,17 +57,17 @@ more than report state: when Shizuku is not running they start it, wait for its
 binder, request the permission and then bind the user service — no trip to the
 Shizuku app and no manual reconnect. Two start paths are tried:
 
-- **adb** — TimerRoot's own ADB channel to `127.0.0.1` on
+- **adb** — the Chillet's Laboratory ADB channel to `127.0.0.1` on
   `persist.adb.tcp.port`, running Shizuku's `libshizuku.so` exactly as the
   manager's wireless-debugging start does. Needs **Install channel** done once.
 - **su** — KernelSU's `su` runs the same starter as uid 0, which is Shizuku's
-  root launch mode. Needs a root manager that authorizes TimerRoot.
+  root launch mode. Needs a root manager that authorizes Chillet's Laboratory.
 
 When neither path is available the dialog names which one failed and offers
 **Open Shizuku**, so the manual start is one tap away. The log records the path
 that was tried, the starter output, and whether `shizuku_server` came up.
 
-Starting Shizuku from inside TimerRoot leaves one gap: Shizuku hands its binder
+Starting Shizuku from inside Chillet's Laboratory leaves one gap: Shizuku hands its binder
 to an app when that app's process comes to the front, and this one was already
 there. The app closes that gap itself by bringing a second, invisible process
 of its own to the front, which makes the server push; the connection then
@@ -206,7 +206,7 @@ per-profile evidence is in [PORT_LOG.md](../PORT_LOG.md).
 
 ## 4. Get root
 
-1. Open TimerRoot with Shizuku connected.
+1. Open Chillet's Laboratory with Shizuku connected.
 2. Press **Get root shell** and confirm.
 3. The app escalates to a `uid=0` shell in the shell domain, keeps it open,
    late-loads KernelSU, and retries `setenforce 0`. Success ends on
@@ -241,7 +241,7 @@ The status card is derived from `su -c id` and the Shizuku binder:
 - **Load KernelSU** late-loads a manager module through the fake credential.
   It needs an existing root shell and is unavailable in Samsung mode, where the
   main chain already loads the bundled `ksud`.
-- **Stop root** closes the root shell TimerRoot is holding. It does not unload
+- **Stop root** closes the root shell Chillet's Laboratory is holding. It does not unload
   KernelSU and does not clean up parked exploit processes; reboot for that.
 
 **Device** rows show the effective mode (generic or Samsung), model, running
@@ -349,9 +349,9 @@ See [Profile matching rules](supported-devices.md#profile-matching-rules).
 
 **Logs**
 
-- **Export logs** — packs every log TimerRoot keeps into one zip in
-  `Downloads/TimerRoot`, for attaching to a **new GitHub issue**
-  (`github.com/MVN123123123123123/TimerRoot/issues/new`). The bundle holds the
+- **Export logs** — packs every log Chillet's Laboratory keeps into one zip in
+  `Downloads/ChilletLab`, for attaching to a **new GitHub issue**
+  (`github.com/MVN123123123123123/chillets-laboratory/issues/new`). The bundle holds the
   exploit's `timer.log` and `timer_last.log`, `timer-shell.log`, the device
   probe, `soft_restart.log`, `ksu_enforce.log`, the cross-boot auto-root log,
   this session's Log tab and recent `logcat`. Serials, IMEIs, MAC addresses,
@@ -401,7 +401,7 @@ successful one-time setup can be automatic. The design and field notes are in
   `/data/property/persistent_properties` (Android 17 ignores the legacy
   per-name property files);
 - sets `adb_allowed_connection_time 0` so the key does not expire;
-- appends TimerRoot's own public key to `/data/misc/adb/adb_keys` when it can;
+- appends the Chillet's Laboratory public key to `/data/misc/adb/adb_keys` when it can;
 - grants the app its overlay and full-screen-intent app-ops.
 
 When KernelSU is already active, the key write runs through `su` (uid 0 with
@@ -439,7 +439,7 @@ broadcasts; the receiver detects the same boot id, only starts Shizuku, and
 republishes the last result instead of re-running the exploit.
 
 The optional **Boot screen** shows the stage and elapsed time over the lock
-screen, with **Hide** and **Turn off** actions. It appears when TimerRoot's
+screen, with **Hide** and **Turn off** actions. It appears when the Chillet's Laboratory
 process starts at boot, not during the kernel/init boot animation, and it never
 blocks unlocking. Full-screen intent is the primary path; overlay permission is
 opportunistic.
@@ -516,7 +516,7 @@ the `TIMER_SAMSUNG=1` marker instead of passing `--samsung` to an old build.
 |---|---|---|
 | Card stays **Not connected** | Shizuku stopped, no start path, or permission denied | Press **Shizuku** / **Check & grant access**; it starts Shizuku and requests access. If it reports no path, install the channel once (needs root) or start Shizuku from its app |
 | **Could not start Shizuku** — no path | Neither the ADB channel nor `su` is available | Do **Settings -> Install channel** (needs a root shell or KernelSU), or tap **Open Shizuku** and use wireless debugging |
-| **Could not start Shizuku** — key not authorized | `adb_keys` has no TimerRoot key yet | Authorize it once over USB (`adb devices`) or accept the prompt the device shows after a reboot |
+| **Could not start Shizuku** — key not authorized | `adb_keys` has no Chillet's Laboratory key yet | Authorize it once over USB (`adb devices`) or accept the prompt the device shows after a reboot |
 | App refuses to run / no profile | No `conf/` matches `uname -r` and page size | Check `uname -r`, `getconf PAGESIZE`; add a profile (see [Supported devices](supported-devices.md), [SKILL.md](../SKILL.md)) |
 | **Prepare binary** does nothing useful | APK has no bundled `assets/timer` | Use **Download exploit**, or build the binary and rebuild the app |
 | A new binary broke the exploit | The update changed behaviour or targets the wrong build | **Settings -> Binary backups**, then **Restore** a copy that worked |
