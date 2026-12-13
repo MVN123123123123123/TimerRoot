@@ -30,8 +30,9 @@
  *     It forks instead; copy_creds() hands the worker a private cred with
  *     cred == real_cred and a real SELinux blob, so the worker can safely
  *     normalize uid/gid.  The worker then execs ksud late-load, which
- *     finds the installed KernelSU, KernelSU-Next or SukiSU Ultra
- *     libksud.so -- including repackaged managers with randomized
+ *     finds the installed KernelSU, KernelSU-Next, SukiSU Ultra or
+ *     ReSukiSU (now BakaSU) libksud.so -- including repackaged
+ *     managers with randomized
  *     package names or renamed libraries -- and loads that manager's
  *     android14-6.1 module.
  *     In Samsung mode (--samsung) there is no discovery: the bundled
@@ -2415,8 +2416,10 @@ static void write_ksu_script(void)
         "#!/system/bin/sh\n"
         "echo \"[ksu] start uid=$(id -u) selinux=$(getenforce)\"\n"
         "grep -E '^(Cap|Seccomp)' /proc/self/status\n"
-        /* Try upstream KernelSU, KernelSU-Next and SukiSU Ultra first. */
-        "PKGS='me.weishu.kernelsu com.rifsxd.ksunext com.sukisu.ultra'\n";
+        /* Try upstream KernelSU, KernelSU-Next, SukiSU Ultra and
+         * ReSukiSU/BakaSU first.  BakaSU kept the ReSukiSU package name. */
+        "PKGS='me.weishu.kernelsu com.rifsxd.ksunext com.sukisu.ultra "
+        "com.resukisu.resukisu'\n";
     static const char script_tail[] =
         "KSUD=''\n"
         "PKG=''\n"

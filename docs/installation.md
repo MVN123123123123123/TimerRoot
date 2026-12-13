@@ -21,8 +21,9 @@ coverage see [Supported devices](supported-devices.md).
 - **A KernelSU manager for the late-load**, unless you only want the temporary
   root shell:
   - Generic mode: [KernelSU](https://github.com/tiann/KernelSU),
-    [KernelSU-Next](https://github.com/rifsxd/KernelSU-Next) or
-    [SukiSU Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra).Others not guaranteed to work.
+    [KernelSU-Next](https://github.com/rifsxd/KernelSU-Next),
+    [SukiSU Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra) or
+    [BakaSU](https://github.com/Baka-SU/BakaSU) (formerly ReSukiSU).Others not guaranteed to work.
   - Samsung mode: the [diabl0w/KernelSU](https://github.com/diabl0w/KernelSU)
     Samsung build only (manager version starts with `samsung-v`). Other
     managers are rejected.
@@ -475,8 +476,8 @@ Requirements:
 - a matching Samsung profile (see [Supported devices](supported-devices.md#samsung));
 - the [diabl0w/KernelSU](https://github.com/diabl0w/KernelSU) Samsung build.
   The app identifies it by the manager `versionName` prefix (`samsung-v*`).
-  Upstream KernelSU with the same package name, KernelSU-Next and SukiSU Ultra
-  are rejected rather than late-loading a mismatched module;
+  Upstream KernelSU with the same package name, KernelSU-Next, SukiSU Ultra
+  and BakaSU are rejected rather than late-loading a mismatched module;
 - the bundled `ksud` shipped as `assets/samsung/libksud.so`.
 
 **Get root shell** runs the whole chain and **Load KernelSU** is not used. An

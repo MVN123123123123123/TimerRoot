@@ -27,7 +27,7 @@ What it does:
 
 - runs the exploit as the shell user through Shizuku(Shizuku-next for some additional features if you want to), then keeps a `uid=0`
   shell open;
-- late-loads KernelSU, KernelSU-Next or SukiSU Ultra, ending in
+- late-loads KernelSU, KernelSU-Next, SukiSU Ultra or ReSukiSU (now BakaSU), ending in
   `SELinux: Permissive` and `su` in `u:r:ksu:s0`;
 - supports Samsung devices with a separate DEFEX/KDP chain pinned to the
   diabl0w/KernelSU Samsung build;

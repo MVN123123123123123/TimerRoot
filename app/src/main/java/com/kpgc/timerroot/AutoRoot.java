@@ -235,7 +235,8 @@ final class AutoRoot {
     static final String SAMSUNG_MANAGER_VERSION_PREFIX = "samsung-";
     /** Other KernelSU forks that must not be used for the Samsung chain. */
     private static final String[] OTHER_KSU_MANAGERS = {
-            "me.weishu.kernelsu.pr", "com.rifsxd.ksunext", "com.sukisu.ultra"
+            "me.weishu.kernelsu.pr", "com.rifsxd.ksunext", "com.sukisu.ultra",
+            "com.resukisu.resukisu"
     };
 
     /**

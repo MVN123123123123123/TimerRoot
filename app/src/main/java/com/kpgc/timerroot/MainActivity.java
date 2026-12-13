@@ -2765,7 +2765,7 @@ public class MainActivity extends Activity {
                         break;
                     }
                     if (tail.contains("[ksu] ksud missing")) {
-                        failure = "no supported manager (KernelSU, KernelSU-Next, SukiSU)";
+                        failure = "no supported manager (KernelSU, KernelSU-Next, SukiSU, BakaSU)";
                         break;
                     }
                     if (tail.contains("KSU_MISSING")) {

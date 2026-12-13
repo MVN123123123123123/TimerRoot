@@ -1164,7 +1164,7 @@ public class AutoRootService extends Service {
                 }
                 if (log.contains("[ksu] ksud missing")) {
                     stage.failure = "no supported manager (KernelSU,"
-                            + " KernelSU-Next, SukiSU)";
+                            + " KernelSU-Next, SukiSU, BakaSU)";
                     return stage;
                 }
                 if (log.contains("KSU_MISSING")) {
