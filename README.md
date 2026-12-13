@@ -1,8 +1,8 @@
 # Chillet's Laboratory
 
 A lab for testing CVE exploit temp roots on Android, not just the current UAF
-exploit. It started as **TimerRoot**, the one-tap app for
-**CVE-2026-98260**, and keeps that exploit while it grows into a place for
+exploit. Ehh, more like a one-person lab, but don't mind that. It started as a fork of TimerRoot, the one-tap app for
+CVE-2026-98260, and keeps that exploit while it grows into a place for
 other temp-root and KernelSU late-load research.
 
 The name comes from Chillet, my favourite Pal in Palworld. Nothing deeper
@@ -11,9 +11,7 @@ than that.
 **Definitely for Research use only** Use it only on hardware you own or are explicitly
 allowed to modify :)
 
-Android app for **CVE-2026-98260** (POSIX CPU timer use-after-free). One tap
-gives a root shell in the shell domain, then late-loads **KernelSU**
-(`u:r:ksu:s0`).
+
 
 **recommends using [Shizuku Next](https://github.com/rushiranpise/Shizuku-Next) for Auto root operation.**
 
