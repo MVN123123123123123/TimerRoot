@@ -284,7 +284,9 @@ public class BootStatusActivity extends Activity {
         ringParams.bottomMargin = dp(14);
         panel.addView(ring, ringParams);
 
-        title = text("Chillet's Laboratory", 30, Typeface.BOLD, 0xFFFFFFFF);
+        title = new AppTitleView(this);
+        title.setText("Chillet's Laboratory");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32);
         title.setGravity(Gravity.CENTER);
         panel.addView(title);
 
