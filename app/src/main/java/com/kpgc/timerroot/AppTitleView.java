@@ -21,7 +21,7 @@ final class AppTitleView extends TextView {
     /** Light icy body of the pal, the rim colour. */
     static final int LIGHT_BLUE = 0xFFB7E3FA;
     /** Blue of the ears and markings, the body colour. */
-    static final int BODY_BLUE = 0xFF5B8FE0;
+    static final int BODY_BLUE = 0xFF609AD6;
 
     /** Extra body thickness, as a fraction of the text size. */
     private static final float INFLATE = 0.03f;
