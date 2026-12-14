@@ -32,7 +32,9 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:enableOnBackInvokedCallback="false"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -69,6 +71,19 @@
                 android:value="Keeps the local ADB channel and root shell alive across a boot" />
         </service>
 
+        <!-- A throwaway foreground process of our own uid. Shizuku pushes its
+             binder when a pid it has not pushed to before comes to the front,
+             and the push is addressed to the package, so a second process is
+             enough to make the main process receive it. Invisible and
+             finished at once: only the trip to the foreground matters. -->
+        <activity
+            android:name=".BinderKickActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:process=":kick"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Restarts AutoRootService in a fresh process after the boot path
              kills itself so shizuku_server pushes its binder. -->
         <service
@@ -85,5 +100,14 @@
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- Hands a fallback log bundle to the app the user shares it with.
+             Not exported and not grantable in the manifest: access comes only
+             from the read grant on the share intent. -->
+        <provider
+            android:name=".BundleProvider"
+            android:authorities="com.kpgc.timerroot.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

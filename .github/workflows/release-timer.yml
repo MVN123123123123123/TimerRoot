@@ -1,8 +1,8 @@
 name: Update timer release
 
 # Rebuild the exploit and the app, then refresh the assets the app uses:
-#   https://github.com/MVN123123123123123/TimerRoot/releases/download/bingchiling/timer
-#   https://github.com/MVN123123123123123/TimerRoot/releases/download/bingchiling/TimerRoot.apk
+#   https://github.com/MVN123123123123123/chillets-laboratory/releases/download/bingchiling/timer
+#   https://github.com/MVN123123123123123/chillets-laboratory/releases/download/bingchiling/ChilletsLab.apk
 # The release tag is fixed, so the app URL never changes; only the assets do.
 on:
   push:
@@ -11,6 +11,7 @@ on:
       - p7a/timer_p7a.c
       - conf/**
       - app/src/main/java/**
+      - app/src/main/assets/**
       - app/src/main/res/**
       - app/src/main/aidl/**
       - app/src/main/AndroidManifest.xml
@@ -183,19 +184,19 @@ jobs:
             # different key, so set the secrets to keep updates working.
             KS="$RUNNER_TEMP/ci.jks"
             KS_PASS="android"
-            ALIAS="timerroot"
+            ALIAS="chilletslab"
             KEY_PASS="android"
             keytool -genkeypair -keystore "$KS" -storepass "$KS_PASS" \
               -keypass "$KEY_PASS" -alias "$ALIAS" -keyalg RSA -keysize 2048 \
-              -validity 10000 -dname "CN=TimerRoot,O=TimerRoot,C=US" >/dev/null 2>&1
+              -validity 10000 -dname "CN=Chillet's Laboratory,O=Chillet's Laboratory,C=US" >/dev/null 2>&1
             echo "::warning::KEYSTORE_BASE64 is not set; signed with a throwaway key, so this APK cannot update an install signed with another key"
           fi
 
           "$BT/zipalign" -f -p 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
           "$BT/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" \
             --key-pass "pass:$KEY_PASS" --ks-key-alias "$ALIAS" \
-            --out TimerRoot.apk "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" verify --print-certs TimerRoot.apk | head -n 5
+            --out ChilletsLab.apk "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" verify --print-certs ChilletsLab.apk | head -n 5
 
       - name: Publish release assets
         env:
@@ -219,8 +220,11 @@ jobs:
           fi
 
           gh release upload "$RELEASE_TAG" \
-            timer timer_p7a timer_p7a.c TimerRoot.apk \
+            timer timer_p7a timer_p7a.c ChilletsLab.apk \
             --clobber
+
+          # Drop the pre-rename asset name once the new one is live.
+          gh release delete-asset "$RELEASE_TAG" TimerRoot.apk --yes || true
 
           gh release view "$RELEASE_TAG" \
             --json assets \

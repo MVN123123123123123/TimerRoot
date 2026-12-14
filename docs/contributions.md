@@ -1,6 +1,6 @@
 # Contributions and credits
 
-TimerRoot builds on a part of other people's exploit research, root managers, Shizuku
+Chillet's Laboratory builds on a part of other people's exploit research, root managers, Shizuku
 plumbing and vendor-specific kernel ports. This page lists every project this
 repository took code, constants or a design from. None of the target-specific
 ports below are vendored: their code is not in this tree, and they are credited

@@ -1,21 +1,27 @@
-# TimerRoot
+# Chillet's Laboratory
+
+A lab for testing CVE exploit temp roots on Android, not just the current UAF
+exploit. Ehh, more like a one-person lab, but don't mind that. It started as a fork of TimerRoot, the one-tap app for
+CVE-2026-98260, and keeps that exploit while it grows into a place for
+other temp-root and KernelSU late-load research.
+
+The name comes from Chillet, my favourite Pal in Palworld. Nothing deeper
+than that.
 
 **Definitely for Research use only** Use it only on hardware you own or are explicitly
 allowed to modify :)
 
-Android app for **CVE-2026-98260** (POSIX CPU timer use-after-free). One tap
-gives a root shell in the shell domain, then late-loads **KernelSU**
-(`u:r:ksu:s0`).
+
 
 **recommends using [Shizuku Next](https://github.com/rushiranpise/Shizuku-Next) for Auto root operation.**
 
-**When having problems, read debug log [here](docs/images/Device-debug-button.png)**
 
-![TimerRoot status screen](docs/images/status.png)
+
+![Chillet's Laboratory status screen](docs/images/status.png)
 
 ## Overview
 
-TimerRoot wraps a conf-driven kernel exploit in an ordinary Android app. The
+Chillet's Laboratory wraps a conf-driven kernel exploit in an ordinary Android app. The
 exploit is in `p7a/timer_p7a.c`; every kernel-specific constant lives in a
 HOCON profile under `conf/`, selected at runtime from `uname -r` and the
 userspace page size. The rest of the repository is the app shell around it:
@@ -25,7 +31,7 @@ What it does:
 
 - runs the exploit as the shell user through Shizuku(Shizuku-next for some additional features if you want to), then keeps a `uid=0`
   shell open;
-- late-loads KernelSU, KernelSU-Next or SukiSU Ultra, ending in
+- late-loads KernelSU, KernelSU-Next, SukiSU Ultra or ReSukiSU (now BakaSU), ending in
   `SELinux: Permissive` and `su` in `u:r:ksu:s0`;
 - supports Samsung devices with a separate DEFEX/KDP chain pinned to the
   diabl0w/KernelSU Samsung build;

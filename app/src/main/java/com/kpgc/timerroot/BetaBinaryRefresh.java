@@ -26,7 +26,7 @@ import java.nio.file.Files;
  */
 final class BetaBinaryRefresh {
 
-    private static final String TAG = "TimerRoot";
+    private static final String TAG = "ChilletLab";
     private static final String PROTOCOL_MARKER = "TIMER_PROTOCOL=3";
     private static final String TARGET_MARKER = "target=lynx";
     private static final long MIN_BYTES = 100_000L;

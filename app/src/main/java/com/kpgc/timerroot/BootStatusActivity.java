@@ -284,7 +284,9 @@ public class BootStatusActivity extends Activity {
         ringParams.bottomMargin = dp(14);
         panel.addView(ring, ringParams);
 
-        title = text("TimerRoot", 30, Typeface.BOLD, 0xFFFFFFFF);
+        title = new AppTitleView(this);
+        title.setText("Chillet's Laboratory");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32);
         title.setGravity(Gravity.CENTER);
         panel.addView(title);
 
@@ -441,7 +443,7 @@ public class BootStatusActivity extends Activity {
                 } else if (state == AutoRoot.STAGE_FAILED) {
                     title.setText("Auto-root failed");
                 } else {
-                    title.setText("TimerRoot");
+                    title.setText("Chillet's Laboratory");
                 }
                 subtitle.setText(shorten(text, 240));
                 ring.setState(state);
@@ -461,7 +463,7 @@ public class BootStatusActivity extends Activity {
             if (state == AutoRoot.STAGE_OK) {
                 detail.setText("completed");
             } else if (state == AutoRoot.STAGE_FAILED) {
-                detail.setText("unlock and open TimerRoot to retry");
+                detail.setText("unlock and open Chillet's Laboratory to retry");
             } else {
                 detail.setText("auto-root is running · " + time);
             }

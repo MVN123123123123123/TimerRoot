@@ -1,9 +1,9 @@
-# Builds and signs TimerRoot with only the Android SDK (no Gradle, no Maven).
+# Builds and signs Chillet's Laboratory with only the Android SDK (no Gradle, no Maven).
 #
 #   git clone https://github.com/RikkaApps/Shizuku-API
 #   scripts/build.ps1 -Sdk "$env:LOCALAPPDATA\Android\Sdk" -ShizukuApi ..\Shizuku-API
 #
-# Produces build/TimerRoot.apk.
+# Produces build/ChilletsLab.apk.
 param(
     [string]$Sdk = "$env:LOCALAPPDATA\Android\Sdk",
     [string]$ShizukuApi = "",
@@ -137,7 +137,7 @@ if (-not (Test-Path $keystore)) {
         -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 `
         -dname "CN=Android Debug,O=Android,C=US"
 }
-$apk = Join-Path $Out 'TimerRoot.apk'
+$apk = Join-Path $Out 'ChilletsLab.apk'
 & $apksigner sign --ks $keystore --ks-pass pass:android --key-pass pass:android --out $apk $aligned
 if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }
 Write-Host "built $apk"

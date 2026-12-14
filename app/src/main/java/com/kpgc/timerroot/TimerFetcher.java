@@ -35,7 +35,7 @@ final class TimerFetcher {
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(30000);
             connection.setInstanceFollowRedirects(true);
-            connection.setRequestProperty("User-Agent", "TimerRoot");
+            connection.setRequestProperty("User-Agent", "ChilletLab");
             connection.setRequestProperty("Accept", "application/octet-stream");
 
             int code = connection.getResponseCode();
