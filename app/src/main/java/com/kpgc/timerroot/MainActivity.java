@@ -172,6 +172,8 @@ public class MainActivity extends Activity {
     private volatile KernelProfiles.Catalog profileCatalog;
     /** Open picker overlay; GONE unless the profile picker is on screen. */
     private FrameLayout pickerHost;
+    /** Settings part shown in the overlay, or null while the index is. */
+    private String settingsSubPage;
     private KernelProfiles.Catalog pickerCatalog;
     private String pickerPinned;
     /** The group page being shown, or null while the index is. */
@@ -422,8 +424,7 @@ public class MainActivity extends Activity {
         LinearLayout page = page();
 
         LinearLayout body = scrollBody(page);
-        body.addView(pageHeader("Chillet's Laboratory",
-                "CVE-2026-98260 · root shell & KernelSU"));
+        body.addView(brandHeader("temp-root lab · root shell & KernelSU"));
 
         body.addView(spacer(20));
         updateBanner = buildUpdateBanner();
@@ -518,13 +519,170 @@ public class MainActivity extends Activity {
         return page;
     }
 
+    /*
+     * The five Settings parts. The page itself is an index; each part opens
+     * as a full page in the same overlay the profile picker uses, so Back
+     * means "up one page" everywhere in Settings.
+     */
+    private static final String SETTINGS_EXPLOIT = "exploit";
+    private static final String SETTINGS_PROFILE = "profile";
+    private static final String SETTINGS_ROOT = "root";
+    private static final String SETTINGS_MISC = "misc";
+    private static final String SETTINGS_ABOUT = "about";
+
     private LinearLayout buildSettings() {
         LinearLayout page = page();
 
         LinearLayout body = scrollBody(page);
         body.addView(pageHeader("Settings",
-                "Automation, boot screen and maintenance"));
+                "Exploit, profiles, root and maintenance"));
 
+        body.addView(spacer(14));
+        body.addView(settingsRow("Exploit settings",
+                "Binary, downloads, Shizuku access and binary backups",
+                SETTINGS_EXPLOIT));
+        body.addView(spacer(10));
+        body.addView(settingsRow("Profile settings",
+                "Kernel profile, Samsung mode and force profile",
+                SETTINGS_PROFILE));
+        body.addView(spacer(10));
+        body.addView(settingsRow("Root settings",
+                "Auto-root, SELinux, restarts and module recovery",
+                SETTINGS_ROOT));
+        body.addView(spacer(10));
+        body.addView(settingsRow("Misc",
+                "Boot screen, logs and updates",
+                SETTINGS_MISC));
+        body.addView(spacer(10));
+        body.addView(settingsRow("About",
+                "Oh that me? Pure aura",
+                SETTINGS_ABOUT));
+
+        body.addView(spacer(28));
+        TextView footer = new TextView(this);
+        footer.setText("Chillet's Laboratory " + versionName());
+        footer.setTextColor(cOnSurfaceVariant);
+        footer.setAlpha(0.6f);
+        footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        footer.setGravity(Gravity.CENTER);
+        body.addView(footer);
+        body.addView(spacer(8));
+
+        return page;
+    }
+
+    /** One tappable entry on the Settings index. */
+    private LinearLayout settingsRow(String title, String summary, String key) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(18), dp(16), dp(18), dp(16));
+        row.setMinimumHeight(dp(72));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView name = new TextView(this);
+        name.setText(title);
+        name.setTextColor(cOnSurface);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        texts.addView(name);
+
+        TextView sub = new TextView(this);
+        sub.setText(summary);
+        sub.setTextColor(cOnSurfaceVariant);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        sub.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        subParams.topMargin = dp(3);
+        texts.addView(sub, subParams);
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView chevron = new TextView(this);
+        chevron.setText("\u203a");
+        chevron.setTextColor(cOnSurfaceVariant);
+        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        chevron.setPadding(dp(12), 0, 0, 0);
+        row.addView(chevron);
+
+        row.setBackground(new RippleDrawable(
+                ColorStateList.valueOf((cOnSurface & 0x00FFFFFF) | 0x1F000000),
+                roundRect(cSurfaceContainer, 20, 0),
+                roundRect(cOnSurface, 20, 0)));
+        row.setOnClickListener(v -> openSettingsSub(key));
+        return row;
+    }
+
+    // ------------------------------------------------- settings sub-pages
+
+    private void openSettingsSub(String key) {
+        settingsSubPage = key;
+        renderSettingsSub();
+        if (nav != null) {
+            nav.setVisibility(View.GONE);
+        }
+        pickerHost.setVisibility(View.VISIBLE);
+    }
+
+    private void renderSettingsSub() {
+        String key = settingsSubPage;
+        if (key == null) {
+            return;
+        }
+        String title;
+        String subtitle;
+        if (SETTINGS_EXPLOIT.equals(key)) {
+            title = "Exploit settings";
+            subtitle = "Binary, access and backups";
+        } else if (SETTINGS_PROFILE.equals(key)) {
+            title = "Profile settings";
+            subtitle = "Which kernel offsets the exploit uses";
+        } else if (SETTINGS_ROOT.equals(key)) {
+            title = "Root settings";
+            subtitle = "Automation, SELinux and restarts";
+        } else if (SETTINGS_MISC.equals(key)) {
+            title = "Misc";
+            subtitle = "Boot screen, logs and updates";
+        } else {
+            title = "About";
+            subtitle = "pure aura";
+        }
+
+        LinearLayout page = pickerPage();
+        page.addView(pickerHeader(this::closeSettingsSub, "Settings", title,
+                subtitle, this::closeSettingsSub));
+        LinearLayout body = pickerBody(page);
+        if (SETTINGS_EXPLOIT.equals(key)) {
+            buildExploitSettings(body);
+            loadBackups();
+        } else if (SETTINGS_PROFILE.equals(key)) {
+            buildProfileSettings(body);
+        } else if (SETTINGS_ROOT.equals(key)) {
+            buildRootSettings(body);
+        } else if (SETTINGS_MISC.equals(key)) {
+            buildMiscSettings(body);
+            updateUpdateUi();
+            updateBinaryUpdateUi();
+            updateLogRunStatus();
+        } else {
+            buildAboutSettings(body);
+        }
+    }
+
+    private void closeSettingsSub() {
+        settingsSubPage = null;
+        if (pickerHost != null) {
+            pickerHost.setVisibility(View.GONE);
+        }
+        if (nav != null) {
+            nav.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void buildExploitSettings(LinearLayout body) {
         addSection(body, "Shizuku");
         LinearLayout shizuku = paddedCard();
         shizuku.addView(bodyText("Shizuku runs the exploit as the shell user. "
@@ -533,19 +691,23 @@ public class MainActivity extends Activity {
         shizuku.addView(compactButton("Check & grant access", v -> showShizuku()));
         body.addView(shizuku);
 
-        addSection(body, "Exploit");
+        addSection(body, "Exploit binary");
         LinearLayout exploit = paddedCard();
         exploit.addView(bodyText("The binary is built for this kernel. Prepare "
                 + "installs the copy bundled in the APK (replacing any newer "
                 + "download); Download fetches the latest build from GitHub. "
-                + "Install channel and auto-root keep the installed binary and "
-                + "only refresh the profiles. The last 10 distinct binaries "
-                + "are kept on the device, so a bad update can be rolled back "
-                + "here."));
+                + "Change exploit installs a timer binary you pick or download "
+                + "from a URL, for an exploit newer than the app ships. "
+                + "Auto-root keeps the installed binary and only refreshes the "
+                + "profiles. The last 10 distinct binaries are kept on the "
+                + "device, so a bad update can be rolled back here."));
         exploit.addView(spacer(14));
         exploit.addView(buttonRow(
                 compactButton("Prepare binary", v -> prepare()),
                 compactButton("Download exploit", v -> downloadTimer())));
+        exploit.addView(spacer(10));
+        exploit.addView(secondaryButton("Change exploit",
+                v -> showChangeExploit()));
         body.addView(exploit);
 
         addSection(body, "Binary backups");
@@ -559,7 +721,9 @@ public class MainActivity extends Activity {
         body.addView(backups);
         body.addView(spacer(10));
         body.addView(compactButton("Refresh backups", v -> loadBackups()));
+    }
 
+    private void buildProfileSettings(LinearLayout body) {
         addSection(body, "Device mode");
         LinearLayout samsungCard = card();
         samsungToggle = addToggleRow(samsungCard, "Samsung mode",
@@ -631,6 +795,11 @@ public class MainActivity extends Activity {
                 + " usually miss the slab and stop. The log says which gates"
                 + " were skipped."));
 
+        updateAutoRootUi();
+        loadProfileCatalog(null);
+    }
+
+    private void buildRootSettings(LinearLayout body) {
         addSection(body, "Auto-root");
         LinearLayout autoCard = card();
         autoToggle = addToggleRow(autoCard, "Auto-root",
@@ -646,6 +815,7 @@ public class MainActivity extends Activity {
         installChannelButton.setTextColor(new ColorStateList(
                 new int[][]{{-android.R.attr.state_enabled}, {}},
                 new int[]{cOnSurfaceVariant, cOnSecondaryContainer}));
+        installChannelButton.setEnabled(rootAvailable());
         body.addView(buttonRow(
                 compactButton("Run now", v -> confirmAutoRootNow()),
                 installChannelButton));
@@ -674,6 +844,40 @@ public class MainActivity extends Activity {
                 + "settles on; the exploit's own permissive write still happens. "
                 + "Does not affect Samsung mode, which leaves SELinux to ksud."));
 
+        addSection(body, "Restart");
+        LinearLayout softCard = card();
+        softToggle = addToggleRow(softCard, "Auto soft restart",
+                "Restart Android after a successful root",
+                (b, on) -> applySoftRestart(on));
+        body.addView(softCard);
+        body.addView(spacer(10));
+        body.addView(secondaryButton("Restart Android", v -> confirmSoftRestart()));
+        body.addView(spacer(10));
+        body.addView(dangerButton("Reboot device", v -> reboot()));
+        body.addView(spacer(12));
+        body.addView(hintCard("A soft restart keeps the kernel and root alive while "
+                + "reloading modules and Zygisk. It closes every app and takes about a minute."));
+
+        addSection(body, "Recovery");
+        LinearLayout recoveryCard = paddedCard();
+        recoveryCard.addView(bodyText("Disables every KernelSU module by writing "
+                + "the module system's \"disable\" marker into /data/adb/modules. "
+                + "Nothing is deleted: remove a marker to bring that module back. "
+                + "If no uid 0 path is open it gets a root shell first - KernelSU "
+                + "does not have to be loaded for that, the exploit's own root "
+                + "shell will do. Use it when a module breaks the boot after root "
+                + "is loaded - the Vector daemon restarting zygote is the known "
+                + "one. Reboot afterwards to unload the modules that are already "
+                + "running."));
+        recoveryCard.addView(spacer(14));
+        recoveryCard.addView(dangerButton("Disable all modules",
+                v -> confirmRecovery()));
+        body.addView(recoveryCard);
+
+        updateAutoRootUi();
+    }
+
+    private void buildMiscSettings(LinearLayout body) {
         addSection(body, "Boot screen");
         LinearLayout bootCard = card();
         bootToggle = addToggleRow(bootCard, "Boot status screen",
@@ -692,20 +896,6 @@ public class MainActivity extends Activity {
         body.addView(spacer(12));
         body.addView(hintCard("The background is copied into device-protected "
                 + "storage, so it can be shown while the device is still locked."));
-
-        addSection(body, "Restart");
-        LinearLayout softCard = card();
-        softToggle = addToggleRow(softCard, "Auto soft restart",
-                "Restart Android after a successful root",
-                (b, on) -> applySoftRestart(on));
-        body.addView(softCard);
-        body.addView(spacer(10));
-        body.addView(secondaryButton("Restart Android", v -> confirmSoftRestart()));
-        body.addView(spacer(10));
-        body.addView(dangerButton("Reboot device", v -> reboot()));
-        body.addView(spacer(12));
-        body.addView(hintCard("A soft restart keeps the kernel and root alive while "
-                + "reloading modules and Zygisk. It closes every app and takes about a minute."));
 
         addSection(body, "Logs");
         LinearLayout logsCard = paddedCard();
@@ -749,19 +939,37 @@ public class MainActivity extends Activity {
         body.addView(buttonRow(
                 compactButton("Check now", v -> checkForUpdates()),
                 compactButton("Open releases", v -> openReleases())));
-
-        body.addView(spacer(28));
-        TextView footer = new TextView(this);
-        footer.setText("Chillet's Laboratory " + versionName() + " · CVE-2026-98260");
-        footer.setTextColor(cOnSurfaceVariant);
-        footer.setAlpha(0.6f);
-        footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        footer.setGravity(Gravity.CENTER);
-        body.addView(footer);
-        body.addView(spacer(8));
-
-        return page;
     }
+
+    private void buildAboutSettings(LinearLayout body) {
+        addSection(body, "Chillet's Laboratory");
+        LinearLayout info = card();
+        addRow(info, "VERSION", versionName(), true);
+        addRow(info, "PACKAGE", getPackageName(), true);
+        body.addView(info);
+        body.addView(spacer(12));
+        body.addView(hintCard("Project's owner: MVN123123123123123 (github) or ddiieeddii (XDA), phobochienxu (discord)"));
+        body.addView(spacer(12));
+        body.addView(hintCard("Project's co-owner: Chillet, on the Palpagos Islands"));
+        body.addView(spacer(12));
+        body.addView(hintCard("Project's maintainer: Niko, on the desolated world "));
+
+        addSection(body, "Links");
+        LinearLayout links = paddedCard();
+        links.addView(bodyText("Downloads, release notes and the issue tracker "
+                + "live in the project repository. A kernel that is not ported "
+                + "yet can be added with Import profile under Profile settings."));
+        links.addView(spacer(12));
+        links.addView(buttonRow(
+                compactButton("Open releases", v -> openReleases()),
+                compactButton("Report an issue", v -> openNewIssue())));
+        body.addView(links);
+
+        addSection(body, "Credits");
+        body.addView(hintCard("KernelSU and the ksud builds it hands out are the "
+                + "work of their respective projects; Shizuku by Rikka."));
+    }
+
 
     private LinearLayout buildLog() {
         LinearLayout page = page();
@@ -865,8 +1073,12 @@ public class MainActivity extends Activity {
         }
         if (pickerGroup != null) {
             renderPickerIndex();
-        } else {
+        } else if (pickerCatalog != null) {
             closeProfilePicker();
+        } else if (settingsSubPage != null) {
+            closeSettingsSub();
+        } else {
+            super.onBackPressed();
         }
     }
 
@@ -957,6 +1169,27 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         return body;
+    }
+
+    /**
+     * Home header. The title uses the pal's rounded display face and blue
+     * gradient; the Settings header keeps the ordinary Material type.
+     */
+    private LinearLayout brandHeader(String subtitle) {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        AppTitleView name = new AppTitleView(this);
+        name.setText("Chillet's Laboratory");
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34);
+        TextView sub = new TextView(this);
+        sub.setText(subtitle);
+        sub.setTextColor(cOnSurfaceVariant);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        sub.setLineSpacing(dp(2), 1f);
+        header.addView(name);
+        header.addView(spacer(6));
+        header.addView(sub);
+        return header;
     }
 
     private LinearLayout pageHeader(String title, String subtitle) {
@@ -2472,6 +2705,288 @@ public class MainActivity extends Activity {
      * Once per app version: a phone that will never work should be told once,
      * and a new build is a new question because the fix may be in it.
      */
+    // ---------------------------------------------------- changing exploit
+
+    /**
+     * A newer exploit than the app ships. A binary from storage or a URL
+     * download both go through the same installFd() path as the GitHub
+     * download, so the current binary is backed up first and the target
+     * probe still runs afterwards.
+     */
+    private void showChangeExploit() {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Change exploit")
+                .setItems(new String[]{"Pick a timer binary...",
+                        "Download from a URL..."}, (d, which) -> {
+                    if (which == 0) {
+                        pickExploitFile();
+                    } else {
+                        promptExploitUrl();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void pickExploitFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_EXPLOIT_FILE);
+        } catch (Throwable t) {
+            toast("No file picker available");
+        }
+    }
+
+    private void promptExploitUrl() {
+        EditText input = new EditText(this);
+        input.setHint("https://github.com/.../timer");
+        input.setSingleLine(true);
+        input.setTextColor(cOnSurface);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        wrap.addView(input);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Download exploit")
+                .setMessage("The binary replaces the installed one for this "
+                        + "kernel; the previous copy stays in Binary backups.")
+                .setView(wrap)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Download", (d, w) ->
+                        installExploitUrl(input.getText().toString().trim()))
+                .show();
+    }
+
+    private void installExploitUrl(final String url) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            toast("Enter an http(s) URL");
+            return;
+        }
+        if (downloading) {
+            toast("Another install is running");
+            return;
+        }
+        withService(() -> {
+            downloading = true;
+            addLog("changing exploit from " + url);
+            toast("Downloading...");
+            new Thread(() -> {
+                File file = new File(getCacheDir(), "timer-change");
+                try {
+                    TimerFetcher.Result result = TimerFetcher.download(url, file);
+                    addLog("downloaded " + result.bytes + " bytes, sha256 "
+                            + result.sha256);
+                    String installed;
+                    try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(
+                            file, ParcelFileDescriptor.MODE_READ_ONLY)) {
+                        installed = service.installFd(fd);
+                    }
+                    reportExploitInstall(installed);
+                } catch (Throwable t) {
+                    addLog("change exploit failed: " + t);
+                    final String message = "change exploit failed: " + t;
+                    ui.post(() -> {
+                        downloading = false;
+                        toast(message);
+                    });
+                } finally {
+                    //noinspection ResultOfMethodCallIgnored
+                    file.delete();
+                }
+            }, "change-exploit").start();
+        });
+    }
+
+    private void installExploitUri(final Uri uri) {
+        if (downloading) {
+            toast("Another install is running");
+            return;
+        }
+        withService(() -> {
+            addLog("changing exploit from " + uri);
+            toast("Installing...");
+            new Thread(() -> {
+                /*
+                 * installFd() trusts its input, so refuse a file that is not
+                 * an ELF here: picking a profile, a zip or a photo must not
+                 * replace a working timer.
+                 */
+                byte[] magic = new byte[4];
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null || in.read(magic) != magic.length) {
+                        throw new Exception("cannot read " + uri);
+                    }
+                } catch (Throwable t) {
+                    addLog("change exploit failed: " + t);
+                    ui.post(() -> toast("Could not read the binary"));
+                    return;
+                }
+                if (magic[0] != 0x7f || magic[1] != 'E'
+                        || magic[2] != 'L' || magic[3] != 'F') {
+                    addLog("change exploit refused: not an ELF binary");
+                    ui.post(() -> toast("That file is not an ELF binary"));
+                    return;
+                }
+                downloading = true;
+                String installed;
+                try (ParcelFileDescriptor fd =
+                             getContentResolver().openFileDescriptor(uri, "r")) {
+                    if (fd == null) {
+                        throw new Exception("cannot open " + uri);
+                    }
+                    installed = service.installFd(fd);
+                } catch (Throwable t) {
+                    addLog("change exploit failed: " + t);
+                    final String message = "change exploit failed: " + t;
+                    ui.post(() -> {
+                        downloading = false;
+                        toast(message);
+                    });
+                    return;
+                }
+                reportExploitInstall(installed);
+            }, "change-exploit").start();
+        });
+    }
+
+    /** Shared tail: probe the target, then refresh the binary cards. */
+    private void reportExploitInstall(final String installed) {
+        addLog(installed);
+        boolean ok = installed.startsWith("installed");
+        if (ok) {
+            try {
+                String target = service.run("target");
+                addLog(target.trim());
+                if (!target.contains(TIMER_TARGET)) {
+                    ok = false;
+                    addLog("rejected: binary is not built for this kernel");
+                }
+            } catch (Throwable t) {
+                ok = false;
+                addLog("target probe failed: " + t);
+            }
+        }
+        final boolean good = ok;
+        ui.post(() -> {
+            downloading = false;
+            toast(good ? "Exploit installed" : installed);
+            refreshDetails();
+            loadBackups();
+        });
+    }
+
+    // ------------------------------------------------------------ recovery
+
+    /**
+     * Writes the module system's `disable` marker into every KernelSU module.
+     * Nothing is deleted, so removing a marker brings that module back. This
+     * is the way out when a module breaks the boot after root is loaded: the
+     * Vector daemon restarting zygote is the known one.
+     */
+    private static final String RECOVERY_SCRIPT =
+            "n=0; already=0; failed=0\n"
+            + "for d in /data/adb/modules/*; do\n"
+            + "  [ -d \"$d\" ] || continue\n"
+            + "  if [ -e \"$d/disable\" ]; then already=$((already+1)); continue; fi\n"
+            + "  if : > \"$d/disable\" 2>/dev/null; then n=$((n+1)); else failed=$((failed+1)); fi\n"
+            + "done\n"
+            + "echo \"disabled=$n already=$already failed=$failed\"";
+
+    private androidx.appcompat.app.AlertDialog recoveryProgress;
+
+    private void confirmRecovery() {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Disable all KernelSU modules?")
+                .setMessage("Writes a \"disable\" marker into every module under "
+                        + "/data/adb/modules. Nothing is deleted: a module comes "
+                        + "back when its marker is removed.\n\n"
+                        + "Recovery needs uid 0 itself. If KernelSU's su is not "
+                        + "loaded it gets the exploit's root shell first: that can "
+                        + "take a few minutes, and a failed attempt parks the "
+                        + "process until you reboot. Reboot afterwards to unload "
+                        + "the modules that are already running.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Disable modules", (d, w) -> runRecovery())
+                .show();
+    }
+
+    private void runRecovery() {
+        withService(() -> new Thread(() -> {
+            String out;
+            String failure = null;
+            try {
+                // KernelSU's su is the cheapest uid-0 path: no exploit run.
+                out = service.execSu(RECOVERY_SCRIPT);
+                if (!out.contains("disabled=")) {
+                    /*
+                     * No su. The exploit's own root shell is uid 0 with full
+                     * capabilities and sets SELinux permissive, which is all
+                     * writing the markers needs - KernelSU does not have to be
+                     * late-loaded, and loading it is the opposite of recovery.
+                     */
+                    String probe = service.execRoot("id");
+                    if (!probe.contains("uid=0")) {
+                        addLog("recovery: no root yet - getting a root shell first");
+                        ui.post(() -> showRecoveryProgress(
+                                "Getting a root shell first."
+                                        + " This can take a few minutes."));
+                        String open = service.openRoot();
+                        addLog(open);
+                        boolean ready = open.startsWith("root shell ready")
+                                || open.contains("root shell already open");
+                        final boolean rootReady = ready;
+                        ui.post(() -> {
+                            rootOpen = rootReady;
+                            applyDetails();
+                        });
+                        if (!ready) {
+                            failure = "could not get a root shell: " + open.trim();
+                        }
+                    }
+                    if (failure == null) {
+                        out = service.execRoot(RECOVERY_SCRIPT);
+                    }
+                }
+            } catch (Throwable t) {
+                out = "recovery failed: " + t;
+            }
+            if (failure != null) {
+                out = failure;
+            }
+            addLog("[recovery]\n" + out);
+            final String result = out.trim();
+            ui.post(() -> {
+                dismissRecoveryProgress();
+                updateLogRunStatus();
+                toast(result.contains("disabled=")
+                        ? "Modules disabled - reboot to unload them.\n" + result
+                        : result);
+            });
+        }, "recovery").start());
+    }
+
+    private void showRecoveryProgress(String message) {
+        if (isFinishing() || recoveryProgress != null) {
+            return;
+        }
+        recoveryProgress = new MaterialAlertDialogBuilder(this)
+                .setTitle("Recovery")
+                .setMessage(message)
+                .setCancelable(false)
+                .show();
+    }
+
+    private void dismissRecoveryProgress() {
+        if (recoveryProgress != null) {
+            recoveryProgress.dismiss();
+            recoveryProgress = null;
+        }
+    }
+
+    private static final int REQUEST_EXPLOIT_FILE = 1005;
+
     private void maybeOfferLogBundle() {
         String reason = RunDiagnostics.pendingPrompt(this);
         if (reason == null) {
@@ -2565,7 +3080,7 @@ public class MainActivity extends Activity {
                     + "- On a failed attempt the process is parked until you reboot\n"
                     + "- Do not use the device while it runs";
         } else {
-            message = "Runs CVE-2026-98260 once and keeps a uid=0 shell open.\n\n"
+            message = "Runs the exploit once and keeps a uid=0 shell open.\n\n"
                     + "- On a failed attempt the process is parked until you reboot\n"
                     + "- Root disappears when you reboot\n"
                     + "- Do not use the device while it runs";
@@ -2921,10 +3436,9 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------- auto-root
 
     private void updateAutoRootUi() {
-        if (autoToggle == null) {
-            return;
+        if (autoToggle != null) {
+            setToggleState(autoToggle, AutoRoot.isEnabled(this));
         }
-        setToggleState(autoToggle, AutoRoot.isEnabled(this));
         if (samsungToggle != null) {
             setToggleState(samsungToggle, AutoRoot.isSamsungMode(this));
         }
@@ -3198,6 +3712,14 @@ public class MainActivity extends Activity {
     private void closeProfilePicker() {
         pickerGroup = null;
         pickerCatalog = null;
+        /*
+         * The picker opens on top of Profile settings, so closing it goes
+         * back to that page instead of all the way out of Settings.
+         */
+        if (settingsSubPage != null) {
+            renderSettingsSub();
+            return;
+        }
         pickerHost.setVisibility(View.GONE);
         if (nav != null) {
             nav.setVisibility(View.VISIBLE);
@@ -3253,7 +3775,7 @@ public class MainActivity extends Activity {
                 "Kernel " + catalog.runningRelease + " · "
                         + catalog.runningPageSize / 1024 + "K pages · "
                         + (effectiveSamsungMode() ? "Samsung chain"
-                                : "generic chain")));
+                                : "generic chain"), this::closeProfilePicker));
 
         LinearLayout body = pickerBody(page);
         body.addView(pickerCurrentCard());
@@ -3297,7 +3819,8 @@ public class MainActivity extends Activity {
         }
         LinearLayout page = pickerPage();
         page.addView(pickerHeader(this::renderPickerIndex, "Kernel profile",
-                pickerGroupTitle, pickerGroupCounts(profiles)));
+                pickerGroupTitle, pickerGroupCounts(profiles),
+                this::closeProfilePicker));
 
         LinearLayout body = pickerBody(page);
         LinearLayout list = new LinearLayout(this);
@@ -3329,7 +3852,8 @@ public class MainActivity extends Activity {
     }
 
     private LinearLayout pickerHeader(Runnable back, String eyebrow,
-                                      String title, String subtitle) {
+                                      String title, String subtitle,
+                                      Runnable close) {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(dp(16), dp(14), dp(16), dp(6));
@@ -3353,7 +3877,7 @@ public class MainActivity extends Activity {
         titles.addView(name);
         top.addView(titles, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        top.addView(pickerHeaderButton("\u2715", this::closeProfilePicker));
+        top.addView(pickerHeaderButton("\u2715", close));
         header.addView(top);
 
         TextView sub = bodyText(subtitle);
@@ -4199,6 +4723,9 @@ public class MainActivity extends Activity {
                     ui.post(() -> toast("Could not read the profile"));
                 }
             }).start();
+        } else if (requestCode == REQUEST_EXPLOIT_FILE && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            installExploitUri(data.getData());
         }
     }
 
@@ -4801,6 +5328,7 @@ public class MainActivity extends Activity {
      */
     @Override
     protected void onDestroy() {
+        dismissRecoveryProgress();
         try {
             Shizuku.removeBinderReceivedListener(binderReceivedListener);
             Shizuku.removeBinderDeadListener(binderDeadListener);
