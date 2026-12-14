@@ -11,7 +11,7 @@ import android.widget.TextView;
 /**
  * The app title: a rounded face inflated at draw time, with a light rim around
  * a darker body. That is the Pixel clock look, but built from an OFL font
- * (Baloo 2) plus two strokes, so no system font is copied into the APK.
+ * (Sour Gummy) plus two strokes, so no system font is copied into the APK.
  *
  * The "inflate" amount follows the text size, like a variable weight axis:
  * bigger type gets a thicker body and rim.
@@ -20,11 +20,11 @@ final class AppTitleView extends TextView {
 
     /** Light icy body of the pal, the rim colour. */
     static final int LIGHT_BLUE = 0xFFB7E3FA;
-    /** Mid blue of the ears and markings, the body colour. */
-    static final int BODY_BLUE = 0xFF3D74C5;
+    /** Blue of the ears and markings, the body colour. */
+    static final int BODY_BLUE = 0xFF5B8FE0;
 
     /** Extra body thickness, as a fraction of the text size. */
-    private static final float INFLATE = 0.09f;
+    private static final float INFLATE = 0.03f;
     /** Rim thickness, as a fraction of the text size. */
     private static final float RIM = 0.03f;
 
@@ -50,7 +50,7 @@ final class AppTitleView extends TextView {
         if (face == null) {
             try {
                 face = new Typeface.Builder(context.getAssets(),
-                        "fonts/Baloo2-ExtraBold.ttf").setWeight(800).build();
+                        "fonts/SourGummy.ttf").build();
             } catch (Exception e) {
                 // Never let a missing asset cost the user the title.
                 face = Typeface.create("sans-serif-black", Typeface.BOLD);
