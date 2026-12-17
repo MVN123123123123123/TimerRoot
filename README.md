@@ -1,12 +1,12 @@
 # Chillet's Laboratory
-
+**Samsung exploit is experimental, expect it to be ass.**
 A lab for testing CVE exploit temp roots on Android, not just the current UAF
 exploit. Ehh, more like a one-person lab, but don't mind that. It started as a fork of TimerRoot, the one-tap app for
 CVE-2026-98260, and keeps that exploit while it grows into a place for
 other temp-root and KernelSU late-load research.
 
-The name comes from Chillet, my favourite Pal in Palworld. Nothing deeper
-than that.
+The name comes from Chillet, my favourite Pal in Palworld and the cursed April fool's ver. of it. Nothing deeper
+than that, trust me brada
 
 **Definitely for Research use only** Use it only on hardware you own or are explicitly
 allowed to modify :)
