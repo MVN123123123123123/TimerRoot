@@ -131,7 +131,7 @@ public final class DiagnosticsTest {
         Context c = new Context();
         String forced = "[force] release mismatch, running anyway\n"
                 + "[force] page size mismatch, running anyway\n"
-                + "no call_site has low21\nbase calibration failed\n";
+                + "no call_site has page offset\nbase calibration failed\n";
         FailureClassifier.Verdict v =
                 RunDiagnostics.offer(c, forced, false, "shell", "w.conf", "");
         check("a forced run is classified", v.primary, "profile_forced");

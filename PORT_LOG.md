@@ -2042,6 +2042,18 @@ F7–F11 proven**: 33 in a `mass*.json` sweep and nine more with only a
 only four generic profiles with no `Image` are the imported OPPO/realme ones
 listed above; the two `dirty/` confs are outside the generic set.
 
+Re-run over the whole tree after the page-offset match and the runtime
+`task_struct` size (179 profiles, `-j 4`): 84 pass every gate and 73 have no
+workspace `Image`. The 22 that do not pass are the sets already accounted for
+above — 19 Samsung Images that cannot boot unmodified (18 of the 19 have a
+shim run proving their gates, and `samsung-s26u` is the provenance mismatch),
+`6.1.145-…-V2571A` (its twin `PD2528` kernel also reports
+`6.1.145-android14-11-maybe-dirty`, so the harness boots the wrong Image;
+`--image …/PD2571-boot/kernel.raw` passes every gate), and three
+`FAIL(panic)` cells (`6.12.58-…-abogki576129896`, `6.18.21-…-abogki565292102`,
+which crash inside `rb_erase` from `posix_cpu_timers_exit` on one boot) that
+pass on a clean retry. None of the 22 is a regression from these changes.
+
 This run also supplies the F2 `slabinfo` item that a device was previously
 needed for. The booted kernel reports, per profile, a
 `posix_timers_cache` object size equal to `timer_alloc` at the conf's
@@ -3782,3 +3794,224 @@ attempt shows), and the `V2571A` draft exits in init before the first gate.
 The V70 FE build (`ab16631367`) passes with `child report uid=0 euid=0
 setuid(0)=0 errno=0 resuid=0/0/2000` and `setuid(0) not issued: euid was
 planted`.
+
+---
+
+## HONOR 400 Pro (DNP-NX9), MagicOS 11.0.0.127(C431E6R2) — 6.1.157-android14-11-gc7dd3fa941b3-ab15371444
+
+Second Honor port, and the first 6.1.157 build from that vendor. Nothing about
+the SKU naming held: the device calls itself `DNP-NX9`, and that string appears
+in no package the CDN serves.
+
+### Getting the package
+
+Same anonymous catalogue as the MagicPad 4 (`§ HONOR MagicPad 4`), reached this
+time by sweeping rather than by knowing the ids:
+
+    http://update.hihonorcdn.com/TDS/data/bl/files/v{id}/f1/full/filelist.xml
+
+- Model code `DNP-NX9` matches nothing. Sweeping `940000-969000` filtered on
+  `dnp` returned 16 packages, all `DNP-N39` (def/opr `C431`/`C430` EEA) or
+  `DNP-N09` (`claro_la` `LAMC25`, `telcel_mx` `C69`).
+- Every one of them shares **one** base package, `DNP-LGRP2-OVS 11.0.0.127` —
+  the `base` zip is generic (`update_full_base.zip`), so it is the cust that
+  names the SKU. The build number, not the model, is what a sweep can match.
+- The build is three adjacent ids:
+
+      base     DNP-LGRP2-OVS 11.0.0.127            v942981  (7.82 GB)
+      cust     DNP-N39-CUST 11.0.0.6(C431)         v942982
+      preload  DNP-N39-PRELOAD 11.0.0.1(C431R2)    v942983
+
+`timerroot-port/honor/honor.py` gained the device entry `honor-400-pro`
+(`base=942981`); its `fetch` wrote `boot.img`, `init_boot.img`, `vendor_boot.img`,
+`dtbo.img`, `Image`, `btf.bin` and `kernel_config`.
+
+### F1 — identify
+
+- Model `DNP-NX9`, board `DNP`, EEA `C431`, sdk 37 (Android 17), patch
+  `2026-10-01`. The CDN publishes no trailing `P`/`H` segment of the display
+  id, so the conf records `11.0.0.127(C431E6R2)` and nothing more.
+- `uname -r` `6.1.157-android14-11-gc7dd3fa941b3-ab15371444`, 4K pages.
+- `begin_new_exec` at `0xffffffc0083a6ac4` calls `exec_mmap` (+`0x3a8`), then
+  **`posix_cpu_timers_exit` (+`0x3e8`)**, then `exit_itimers` (+`0x3f8`). The
+  dequeue runs *after* the new mm is installed. **Vulnerable.**
+
+### F2 — factory artifacts
+
+| file | sha256 |
+|---|---|
+| `boot.img` | `dcd35aba43c45b35c7a2e2f8b9bceac64cddfeb7e6d8afc07b5784199421487f` |
+| `init_boot.img` | `2a435dd5b2096782022ebc75785d94da95ea0498e6feaa6d5c8442a9c45d980f` |
+| `vendor_boot.img` | `7097773e008528101ea5bc076e5ba96477c521f4813e45ce3fb14740141b2604` |
+| `dtbo.img` | `4d8c2321b61622f235b5c22c7a197ddbc844dc4e5a152e9e297d73493500d0f3` |
+
+- `boot.img` header v4, kernel member **uncompressed**: `Image` is 35 637 760
+  bytes (`e0e97fd27283db64b57feda9c1ccfa6d42364eb8dff70522471a8097000bb637`),
+  banner clang 17 (Android 10087095, `+pgo +bolt +lto -mlgo`).
+- `vmlinux-to-elf` recovered 98 836 symbols; carved `.BTF` 5 656 707 bytes at
+  `0x1664a20` (`b14bf90dcac8d787861fd7ffa263193fe7bfba87f6ab4cd64bed9cec6b042582`),
+  10 324 structs.
+- Embedded config: `CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y`,
+  `CONFIG_ARM64_4K_PAGES=y`, `CONFIG_DEBUG_INFO_BTF=y`,
+  `CONFIG_SECURITY_SELINUX=y`, `CONFIG_SECURITY_LANDLOCK` **not** set,
+  `CONFIG_ARCH_WANTS_DYNAMIC_TASK_STRUCT=y`,
+  `CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE=y`, `CONFIG_GKI_TASK_STRUCT_VENDOR_SIZE_MAX=1024`.
+- `android_arch_task_struct_size` is **not set**: not in the `boot.img` cmdline,
+  not in `vendor_boot`'s 269-byte `bootconfig`, not in its 3 230 285-byte `dtb`,
+  not in `dtbo.img`. The single `strings` hit in `boot.img` at `0x1fd03c8` is
+  the kernel's `__setup` table (`reset_devices`, `debug`, `quiet`,
+  `loglevel`, … `android_arch_task_struct_size`, `initcall_blacklist=`), i.e.
+  the parameter *name*, not a value. Extension 0.
+
+### F3 — the two call sites
+
+    init_posix_timers   bl kmem_cache_create at 0xffffffc009bf5f80, w1 = 0x108
+    do_timer_create     bl kmem_cache_alloc at 0xffffffc00819326c,
+                          returns to 0xffffffc008193270
+                          (x0 = posix_timers_cache @ 0xffffffc00a22f0a0)
+
+`do_timer_create` has one more `adrp` of that page (`alarm_bases+0x20`, a
+spinlock) and one `kmem_cache_free` of the same cachep on the error path, so the
+single `kmem_cache_alloc` is unambiguous and is not the alloc-tag twin.
+
+    dup_task_struct     kmem_cache_alloc_node bl at 0xffffffc0080ac144,
+                          returns to 0xffffffc0080ac148
+                          (x0 = task_struct_cachep @ 0xffffffc00a206a18, w1 = 0xcc0 GFP_KERNEL_ACCOUNT)
+                          -> copy_process_low21 0xac148
+
+`derive_conf.py` skipped three `kmem_cache_alloc_node` calls inside
+`copy_process` that do not load `task_struct_cachep` into `x0` and took the one
+in `dup_task_struct`, which is a real (not inlined) function here. The trace
+event records the return address of the alloc call, so that is the site.
+
+### F4 — cred / task geometry
+
+| constant | value | source |
+|---|---|---|
+| `timer_alloc` | `0x108` | `init_posix_timers` `mov w1, #0x108`; BTF `k_itimer` 0x108 |
+| `timer_node_off` | `0x78` | BTF `k_itimer.it` (+0x78) → `cpu_timer.node` (+0) |
+| `cred_req` | `0xb0` | `cred_init` `mov w1, #0xb0` at `0xffffffc009bef770`; BTF `cred` 0xb0 |
+| `cred_alloc` | `0xc0` | `SLAB_HWCACHE_ALIGN` on a 0xb0 request (slabinfo `cred_jar` 192) |
+| `cred` uid / euid / caps / security / user / user_ns / ucounts / group | `0x4` / `0x14` / `0x28` / `0x78` / `0x80` / `0x88` / `0x90` / `0x98` | BTF, `usage` 4 bytes |
+| `task_cred_off` | `0x838` | BTF `task_struct.cred` |
+| `task_alloc_bytes` | `0x12c0` | BTF `sizeof(task_struct)`, no vendor extension |
+| `alloc_req_off` | `0x10` | BTF `trace_event_raw_kmem_cache_alloc` |
+| `fullcap` | `0x1ffffffffff` | `cap_last_cap = 0x28` read from the image |
+
+`selinux_blob_off = 0x0`. `CONFIG_LSM` names landlock, smack, tomoyo and
+apparmor, but `CONFIG_SECURITY_LANDLOCK` is not set, so only `capability`,
+`selinux` and `integrity` register; the script's replay of `lsm_set_blob_size`
+reports cred blobs `{'selinux': 24}`, so SELinux owns `[0x0,0x18)`.
+
+### F5 — symbols
+
+`selinux_state 0xffffffc00a25b820`, `panic_on_warn 0xffffffc00a00ae0c`,
+`root_user 0xffffffc00a030780`, `init_user_ns 0xffffffc00a0304f0`,
+`init_ucounts 0xffffffc00a032008`, `init_groups 0xffffffc00a031aa0`.
+
+Every one of those is byte-identical to the POCO F7 Pro 6.1.157 profile
+(`g14047afecd8b`), including `posix_timers_cache` and `task_struct_cachep`.
+That is the shared GKI `.data` layout, not a copy-paste: `nm` on this
+reconstruction reports each address, and only `release`, `timer_site` and
+`copy_process_low21` differ between the two confs.
+
+### F6 — profile
+
+`conf/6.1.157-android14-11-gc7dd3fa941b3-ab15371444.conf`. `--selfcheck` in
+QEMU against the factory `Image`: 0 failures, worst case `node 0x1f68`,
+cred end `0x2030` against a `0x2000` slab, so the last object spills and
+`run_plant` retries — the same shape as every other 4K/order-1 profile.
+
+`slab_order = 1` is confirmed, not assumed. Booting this `Image` with **8
+vCPUs and no `slub_min_order`** made SLUB derive order 1 on its own:
+`posix_timers_cache` 264-byte objects, 31 per slab, 2 pages. The same boot
+reports `task_struct` object 4800 with 6 per slab, 8 pages, order 3 — rounded
+nowhere, which is the independent proof that `task_alloc_bytes` is `0x12c0` and
+the vendor extension really is 0 — and `cred_jar` 192, which matches
+`cred_req 0xb0` padded to `cred_alloc 0xc0`.
+
+### F7–F11 — QEMU against the factory Image
+
+Run as uid 2000 (`runhigh: uid=2000 euid=2000 gid=2000`), one profile,
+`-j 1`, all gates first attempt:
+
+| gate | result |
+|---|---|
+| slabinfo (F2) | pass — `posix_timers_cache` obj 264, order 1, 31 objects; `task_struct` obj 4800, order 3, no rounding |
+| F7 `target` | pass |
+| F8 `ids` | pass (`a=263 f=261 n=1029`) |
+| F9 `probe` | pass (`recs=4096 kept=4096`) |
+| F10 `leak` | pass (`made=512 votes=512`) |
+| F11 `verify` | pass — `setuid(0)=0 resuid=0/0/2000`, `ROOT_SHELL_OK`, first attempt |
+
+The passing transcript has the whole chain:
+`slab geometry confirmed by slabinfo: order=1 size=0x2000 obj=264 per=31`,
+`[base] made=512 site=0xffffffef2f393270 slide=0x2f27200000 best=0xffffff7fc0000000`,
+`plant1 free_seen=1 burst hit=1 after 9ms send ok=2725 err=0`,
+`child report uid=0 euid=0 setuid(0)=0 errno=0 resuid=0/0/2000`.
+
+The wrong-banner gate was checked the other way round: the same conf booted
+against a 6.12.69 factory `Image` in the workspace is refused with
+`[-] conf release mismatch: conf=6.1.157-android14-11-gc7dd3fa941b3-ab15371444
+running=6.12.69-android16-6-g0a1dc0413ec7-ab16271006-4k`, exit 1.
+`tools/selftest/run.sh` passes and reads the new conf's `# Device:` label as
+`HONOR 400 Pro (DNP-NX9)`. F12–F16 still need the device.
+
+### Porting notes this build added
+
+- **One Honor `base` covers a whole board.** `DNP-LGRP2-OVS 11.0.0.127` is the
+  kernel for `DNP-N39` and `DNP-N09` alike, and the marketing model
+  (`DNP-NX9`) is in no filename. Sweep on the **build number** and take the
+  sibling cust/preload ids for the region; do not expect the device's model
+  code to appear anywhere in the catalogue.
+- **A `strings` hit for `android_arch_task_struct_size` is not a value.** The
+  kernel's `__setup` table registers the name, so it shows up in every `Image`
+  and `boot.img` that has the hook. Only `key=value` in the cmdline, the
+  bootconfig or a `dtb` is evidence; here there is none of those and the
+  extension is 0, which slabinfo (`task_struct` 4800, no rounding) confirms.
+
+---
+
+## One 6.6.118 profile for two vendor extensions — `dada` OS4 and `klimt` OS4
+
+Two Xiaomi phones report `6.6.118-android15-8-g0908354dac1b-ab16143355-4k` and
+resolve to the same constants except for `task_alloc_bytes`. The Xiaomi 15
+(`dada`, OS4.0.0.11.XOCMIXM) boots with `android_arch_task_struct_size=512`,
+so `task_struct_cachep` serves `0x12c0 + 0x200 = 0x14c0`; the 15T Pro
+(`klimt`, OS4.0.2.0.XOSMIXM) runs the same Image without that parameter and
+serves `0x12c0`. Both used to land on the one shared profile, and on `klimt`
+the task scan then never matched: every `leak_cred()` attempt logged
+`task_recs=0`, the fake stage parked on `child task not leaked`, and the
+zero stage planted from a cred address it could see but never used.
+
+The extension is a **boot parameter**, so the factory-derived conf cannot be
+authoritative for every phone on the banner. The exploit now reads
+`task_struct_cachep`'s object size from `/proc/slabinfo` once at startup and
+accepts it as well as the conf value and its arithmetic arms:
+
+    [+] task_struct cache object=0x12c0 differs from conf
+        task_alloc_bytes=0x14c0; scanning for the runtime size
+
+That is not a relaxation of a write address: `task_alloc_bytes` only selects
+which `copy_process` records count, and a wrong value makes the scan find
+nothing and stop. Anything else that differs still splits the profile.
+
+The install tooling follows the same rule: a difference in `task_alloc_bytes`
+alone no longer splits a banner, because the scan no longer depends on that
+value being the one the phone serves. Only a difference in a write address
+leaves the pinned-variant path.
+
+QEMU evidence, `dada` OS4 Image booted **without** the vendor parameter and
+the shared conf unchanged at `0x14c0`:
+
+| gate | result |
+|---|---|
+| slabinfo | pass — `task_struct` object 4800, matching klimt's `/proc/slabinfo` |
+| F7 `target` | pass |
+| F8 `ids` | pass (`a=275 f=273 n=1029`) |
+| F9 `probe` | pass (`recs=4096 kept=4096`) |
+| F10 `leak` | pass — `task_recs=1`, the size the old binary missed |
+| F11 `verify` | pass — `resuid=0/0/2000` |
+
+The old binary on the same boot reproduces the field failure exactly
+(`task_recs=0`), so the leak gate is measuring the change and not the boot.

@@ -159,10 +159,11 @@ There are two cases, and they are not equally dangerous:
   profile and the user picks manually — that is the safe failure.
 - **Only `task_alloc_bytes` differs.** That value is a match key in the task
   scan, not a write target: a wrong value makes the scan find nothing and stop,
-  never write to a bad address. The largest group can keep the generic profile
-  and the others are pinned. Check first whether the values are already
-  equivalent: on 6.12, `0x1440` accepts `0x1640` because the scan also tries
-  the conf value `+ 0x310`.
+  never write to a bad address. One generic profile can serve both, because
+  the scan also takes the size `task_struct_cachep` really serves on the boot.
+  The two Xiaomi 6.6.118 builds are the live example: `dada` on OS4 carries
+  `0x14c0`, `klimt` boots the same banner without the vendor parameter and
+  allocates `0x12c0`.
 
 ### Check that the bug is still present (F1)
 
@@ -280,7 +281,7 @@ Record the hashes, the symbol count and the three slabinfo lines.
 |---|---|
 | **Pixel** | Factory zip on `developers.google.com/android/images`. The page only publishes links after the download terms are accepted, so send the `devsite_wall_acks` cookie; otherwise you get the consent HTML. The inner `image-*.zip` is stored, so `boot.img` and friends are readable by range requests. Grab `vendor_boot.img` in the same pass. |
 | **Xiaomi / Redmi / POCO** | The HyperOS **full** OTA (`*-ota_full-*.zip`); only it carries `payload.bin`. Read the payload manifest by range and reassemble `boot`, `vendor_boot` and `dtbo`. Take the build the phone actually runs; the banner, not the model name, is the identity. Many devices share one GKI payload, so hash the `Image` before calling it a new port. |
-| **Honor / MagicOS** | The CDN under `update.hihonorcdn.com` is anonymous but has no index. Sweep opaque ids (`v{id}/f1/full/filelist.xml`), and identify a package by its `VERSION.mbn`, not its filename. Base, cust and preload are three separate zips. The `blversion` check API is not a catalogue and needs HnPKI for old builds. |
+| **Honor / MagicOS** | The CDN under `update.hihonorcdn.com` is anonymous but has no index. Sweep opaque ids (`v{id}/f1/full/filelist.xml`), and identify a package by its `VERSION.mbn`, not its filename. Base, cust and preload are three separate zips. One `base` serves every SKU of a board (DNP `11.0.0.127` covers DNP-N39 and DNP-N09), so the model code a device reports may appear in **no** package name — the cust zip carries the SKU, the base is generic `update_full_base.zip`. The `blversion` check API is not a catalogue and needs HnPKI for old builds. |
 | **Samsung** | FUS over SMART 2.0 + HTTP Range + AES-ECB for S- and A-series; no mirrors and no full package download. A-series model names have **three** digits after `SM-A` (`SM-A055F`), and a 403 from the firmware discovery service means "this model/CSC pair is not served", not "retry". Pull `vendor_boot.img.lz4` too: its bootconfig carries `android_arch_task_struct_size` (512 on the 6.12/6.18 A-series). Android 17 does not imply a 6.x kernel on the A line — check the banner. |
 | **OPPO / OnePlus / realme** | The `update/v3` check returns the newest letter (`A`/`C`/`F` = Android 15/16/17), then range-read `payload.bin`. It is not authoritative for every model; when it only serves an old generation, look the device up in Oxygen Updater by its **region-suffixed** product name and use its signed CDN link. Match the User-Agent to the source: Oxygen Updater's CDN wants a browser UA, OPPO's own links want the OPPO UA. realme budget SKUs usually need the Oxygen Updater fallback. |
 | **vivo / iQOO** | The China-only `vgc` service needs an exact **shipped** version string as a seed; a sibling model's string is rejected. From one valid seed, walk forward a few hops to the newest. The service is rate-limited, delta-only builds cannot be rebuilt, and overseas SKUs are not on it at all. vivo's GPL project list maps a public model name to its kernel branch. |
@@ -314,9 +315,12 @@ sequence**, never by symbol name alone.
 
 - **`copy_process_low21`** — the low 21 bits of the return address of the
   `task_struct` allocation from `copy_process()`, or from a standalone
-  `dup_task_struct()` where that function exists. The exploit scans trace
-  records for that 21-bit match. Which of the two holds the `bl` varies inside
-  one family, and the alloc-tag twin problem applies here too.
+  `dup_task_struct()` where that function exists. The conf records that 21-bit
+  tail, but the exploit matches its **page offset** (`& 0xfff`) plus the
+  `task_alloc_bytes` size, because only the page offset survives the KASLR
+  slide (the 6.18 slide's low 21 bits follow the physical load address).
+  Which of the two holds the `bl` varies inside one family, and the
+  alloc-tag twin problem applies here too.
 
 Both addresses need the `posix_timers_cache` variable. On an LTO build that
 name can disappear from kallsyms: the variable is `static __ro_after_init`, so
@@ -403,10 +407,21 @@ then `task_alloc_bytes` is the BTF `sizeof(task_struct)`. A supplied
 partitions merely are not in hand, and the kernel may well carry the hook.
 Say plainly whether the value is known or unknown.
 
-Which value to record depends on what the scan will compare against. The scan
-matches the conf value, the conf value `+ 0x310`, and blazer's padded
-`0x1640`, so both conventions work; what must not happen is a *third* value
-with no arithmetic behind it. In practice the tree follows the nearest conf:
+The kernel's own `__setup` table registers the parameter name, so `strings` on
+`Image` or `boot.img` matches `android_arch_task_struct_size` on **every** build
+with the hook, with or without a value. Only `key=value` is evidence: in the
+cmdline, the bootconfig text, or a `dtb`. Honor 400 Pro hits that decoy — hook
+compiled in, no parameter anywhere, `sizeof(task_struct)` `0x12c0` confirmed by
+slabinfo (`task_struct` object 4800, order 3, no rounding).
+
+Which value to record depends on what the scan will compare against. On the
+device the scan also accepts whatever object size `task_struct_cachep` serves
+(its `/proc/slabinfo` row), so a conf value that disagrees with the boot's
+vendor extension still matches — that is what lets one 6.6.118 profile serve
+`dada` (`0x14c0`) and `klimt` (`0x12c0`). Besides that it matches the conf
+value, the conf value `+ 0x310`, and blazer's padded `0x1640`, so both
+conventions work; what must not happen is a *third* value with no arithmetic
+behind it. In practice the tree follows the nearest conf:
 
 - 6.12 Pixels write `sizeof(task_struct) + extension` (`0x1750` for the
   784-byte extension; others are `0x1640`, `0x1840`, or `0x1440` with none);
@@ -604,7 +619,11 @@ sizes, LSM order. That is what makes a profile reviewable.
 `--selfcheck` asserts, among others:
 
 - `slab_size == page_size << slab_order`,
-- both 21-bit call-site values agree with the static forms,
+- `timer_site` is a 4-byte-aligned text address and `copy_process_low21` fits
+  in 21 bits. The run-time match does **not** use those 21 bits: it matches the
+  page offset (`& 0xfff`) plus the allocation size, because a 6.18 arm64 boot
+  folds its physical load address into the slide's low bits. `--selfcheck`
+  logs both effective offsets,
 - `cred_uid_off` matches the `usage` width (4 or 8), `cred_euid_off ==
   cred_uid_off + 0x10` (the two zero-write words), `fake_cred_off == 0x18`,
 - `cred_req < cred_alloc`, and the fake credential fits in the slab,
@@ -757,11 +776,18 @@ exact binary that produced them.
   gate did not run, the burst spent its budget blind, and `hit=1` means
   something other than what you think. Check the initramfs hash and the conf's
   `pcp_free` first.
-- **`no call_site has low21 …`** means the text layout is different. The low21
-  value is KASLR-invariant, so this is not a bad slide. Take the observed
-  `low21`, match it against known builds for that family, and port that
+- **`no call_site has page offset …`** means the text layout is different. The
+  page offset is KASLR-invariant, so this is not a bad slide. Take the observed
+  `offset`, match it against known builds for that family, and port that
   `boot.img`; never widen the match to make a device calibrate. The same
   captured address is the slide anchor.
+- **`… do use page offset …, but they come from N distinct call_sites with no
+  clear majority`** is the other case: the profile's site *is* in the image,
+  but a second allocation with the same size shares its page offset and the
+  vote tied. Confirm `timer_site` on the disassembly (the `x0` loaded from
+  `posix_timers_cache`) and identify the other site. Do not lower the size
+  filter to break the tie — the plant would land on an object that is not the
+  victim.
 - **A bad `[ids]` line is not a profile fault.** If `page_free` is outside
   1..1024 (classically `1701669690`), the discover loop could not have produced
   it; it is uninitialised memory. Re-run the whole profile with a longer settle
@@ -954,7 +980,10 @@ transition and zeroes the permitted/effective capabilities, so
     backups** to return to the last binary that worked.
 14. **Never widen the `timer_site` match to make a device calibrate.** The
     captured address is the slide anchor; a profile whose site is off writes
-    the endgame to the wrong kernel address. Port the image instead.
+    the endgame to the wrong kernel address. Port the image instead. The match
+    is the page offset (`& 0xfff`) plus the allocation size, not the low 21
+    bits — on 6.18 those follow the image's physical load address, so a
+    perfectly good profile would stop matching on a differently placed boot.
 15. **Keep the diagnostic wording, or update the classifier with it.** The app
     reads a failed run by matching literal `logf()` strings from the table in
     [SKILL.md §11](../SKILL.md#11-diagnostics); renaming a line there turns the
@@ -966,11 +995,10 @@ transition and zeroes the permitted/effective capabilities, so
     pass.** With it on, a release or page-size mismatch, a Samsung profile's
     missing `defex_creds_hash` or wrong manager are logged as `[force] ...`
     and the run continues. It cannot skip a missing required field, a
-    `slab_size` that is not `page_size << slab_order`, a non-power-of-two size,
-    or a self-inconsistent `timer_site`, because those describe no coherent
-    plant at all. Enable it in Settings under Kernel profile; the run is
-    classified as `profile_forced`, so a forced test never masquerades as a
-    genuine mismatch.
+    `slab_size` that is not `page_size << slab_order`, or a non-power-of-two
+    size, because those describe no coherent plant at all. Enable it in
+    Settings under Kernel profile; the run is classified as `profile_forced`,
+    so a forced test never masquerades as a genuine mismatch.
 17. **Never `logf()` a value that identifies the person holding the phone.** A
     failed run can end up in a log bundle attached to a **public** GitHub
     issue. Addresses, uids, errnos, slab geometry, `call_site` values and the

@@ -541,7 +541,12 @@ def find_copy_process_low21(path, symbols, sizes):
                                      sizes.get(func, 0x2000), cachep, 'task')
         if site:
             low21 = site & 0x1FFFFF
-            print(f"[+] copy_process_low21 from {func}: 0x{low21:x}")
+            # The binary matches the page offset, not the 21-bit tail: a 6.18
+            # arm64 boot folds its physical load address into the slide's low
+            # bits (arch/arm64/kernel/pi/map_kernel.c).  The conf still
+            # records the tail, which is what --selfcheck bounds.
+            print(f"[+] copy_process_low21 from {func}: 0x{low21:x} "
+                  f"(scan matches page offset 0x{site & 0xFFF:x})")
             return low21
     raise DeriveError("copy_process_low21: no kmem_cache_alloc"
                       "(task_struct_cachep) found in dup_task_struct/"
@@ -1200,10 +1205,11 @@ def derive(args):
     task_struct_size = task_s['__size__']
     vendor_ext = resolve_vendor_ext(args, symbols,
                                     get_vendor_ext(args.vendor_boot))
-    # The exploit's task-alloc scanner accepts TASK_ALLOC_BYTES and
-    # TASK_ALLOC_BYTES + 0x310, so the exact request is what belongs here.
-    # Do NOT round up: 0x1440 + 0x310 is 0x1750, and rounding to 64 would
-    # make 0x1780, which no trace record ever carries.
+    # The exploit's task-alloc scanner accepts the conf value, that + 0x310 and
+    # 0x1640, and it also takes whatever size task_struct_cachep reports in
+    # /proc/slabinfo, so the exact request is what belongs here.  Do NOT round
+    # up: 0x1440 + 0x310 is 0x1750, and rounding to 64 would make 0x1780,
+    # which no trace record ever carries.
     task_alloc_bytes = task_struct_size + vendor_ext
 
     # --- symbols ----------------------------------------------------------
@@ -1337,8 +1343,12 @@ def validate(conf):
         problems.append("copy_process_low21 does not fit in 21 bits")
     # timer_site_low21 is derived from timer_site in load_conf(), so the only
     # thing worth asserting is that the site is a real image address at all.
+    # The runtime match is the page offset (which survives KASLR), so a site
+    # whose low bits move between boots is not a broken profile.
     if not conf['timer_site']:
         problems.append("timer_site is 0 (no allocation site was found)")
+    elif conf['timer_site'] & 3:
+        problems.append("timer_site is not 4-byte aligned")
     if conf['cred_uid_off'] not in (4, 8):
         problems.append("cred_uid_off is neither 4 nor 8")
     if conf['fake_cred_off'] != 0x18:

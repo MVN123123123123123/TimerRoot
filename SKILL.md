@@ -78,7 +78,7 @@ BTF — the table is a prior, not a substitute).
 | `timer_node_off` | `0x78` | `0x78` | `0x78` | `0x78` | **`0xe0`** (k_itimer grew `rcuref`) |
 | task alloc fn | `dup_task_struct` → `kmem_cache_alloc` (no `_node` here) | `dup_task_struct` → `kmem_cache_alloc_node` | inlined in `copy_process` → `kmem_cache_alloc_node_noprof` | inlined → `_noprof` | either `dup_task_struct` or inlined in `copy_process` → `_noprof` |
 | `sizeof(task_struct)` | `0x1200` | `0x12c0` | `0x12c0` | `0x1440` | `0x1280` |
-| vendor ext present | no (`arch_task_struct_size` absent) | `CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE` decides, **not the version**: present on 6.1.157/6.1.172, absent on 6.1.138/6.1.162 (41 images checked) | setup exists, factory images don't set it | yes (`=512`/`784`/`1024`) | yes (`=1024`) |
+| vendor ext present | no (`arch_task_struct_size` absent) | `CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE` decides, **not the version**: present on 6.1.157/6.1.172, absent on 6.1.138/6.1.162 (41 images checked). That is the hook; the **value** is usually unset, and then the size is BTF `0x12c0` | setup exists, factory images don't set it | yes (`=512`/`784`/`1024`) | yes (`=1024`) |
 | `sizeof(cred)` / `usage` width | `0xb0` / 4B | `0xb0` / 4B | `0xb8` / 8B | `0xb8` / 8B | `0xb8` / 8B |
 | `cred` uid / euid | `0x4` / `0x14` | `0x4` / `0x14` | `0x8` / `0x18` | `0x8` / `0x18` | `0x8` / `0x18` |
 | `cred` securebits / caps | `0x24` / `0x28` | `0x24` / `0x28` | `0x28` / `0x30` | `0x28` / `0x30` | `0x28` / `0x30` |
@@ -238,7 +238,7 @@ harness in `work/qemu/` — PORT_LOG.md uses the absolute paths). Keep extracted
 | `timerroot-port/xiaomi/fetch_latest_boot.py` | Xiaomi/Redmi/POCO: newest `boot.img` for a whole device list, build chosen from the miui-updates-tracker `latest.yml`, kernel banner checked against the 6.1 floor |
 | `timerroot-port/xiaomi/{summarize,verify_payloads}.py` | index the fetched banners and prove which devices share a byte-identical `Image` |
 | `timerroot-port/fetch_boot.py` | OPPO/OnePlus/realme + vivo: update-check resolve, then `boot`/`init_boot`/`vendor_boot`/`dtbo` by range |
-| `timerroot-port/honor/honor.py` | Honor/MagicOS: sweep the anonymous hihonorcdn id space, resolve a build string to its base/cust/preload zips, extract the same four partitions plus `Image`, `btf.bin` and the embedded kernel config |
+| `timerroot-port/honor/honor.py` | Honor/MagicOS: sweep the anonymous hihonorcdn id space, resolve a build string to its base/cust/preload zips, extract the same four partitions plus `Image`, `btf.bin` and the embedded kernel config. One `base` serves every SKU of a board, so the reported model code can be absent from every package name — DNP `11.0.0.127` is `DNP-N39`/`DNP-N09` cust zips under a generic `update_full_base.zip`, and the device calls itself `DNP-NX9` |
 | `timerroot-port/samsung/sam_fetch_a.py` | Galaxy A-series: FOTA-discover every `SM-A{y}{x}{d}{L}` SKU, then pull `boot.img.lz4` + `vendor_boot.img.lz4` from the AP tar over SMART 2.0 + range + AES-ECB; `fetch_a_all.py` batches it, `fetch_a_vendor.py` backfills vendor_boot, `--android`/`--min-kernel` filter, `unpack_a.py` builds `MANIFEST_A.md` |
 
 Google's image page only emits the `dl.google.com` URLs after the download
@@ -387,6 +387,16 @@ The key can be in the **dtb and nowhere else**. Honor's MagicPad 4 ships a
 `bootconfig` alone "proves" no extension and loses `0x200` of
 `task_alloc_bytes`. Grep the extracted `dtb` too before writing the conf.
 
+**A bare `strings` hit is not a value.** The kernel registers the parameter in
+its `__setup` table, so `android_arch_task_struct_size` appears as a NUL-
+terminated literal inside `Image` and `boot.img` on every build that has the
+hook, set or not. Honor 400 Pro is exactly that case: `CONFIG_GKI_DYNAMIC_TASK_
+STRUCT_SIZE=y`, one hit at `0x1fd03c8` in `boot.img` — inside a run of
+`reset_devices`, `debug`, `quiet`, `loglevel` — and no `=value` in the cmdline,
+the bootconfig or the dtb. The extension is 0, `task_alloc_bytes` is the BTF
+`0x12c0`, and the booted kernel's slabinfo agrees (`task_struct` object `4800`,
+order 3, no rounding). Only `key=value` counts, and only in those three places.
+
 Also grab, from the running device (these are runtime facts, allowed):
 
 ```sh
@@ -454,17 +464,25 @@ also absent is the variable genuinely unreachable.
 `timer_site` is the **return address** (`bl` + 4): the caller reloads `x0`
 there, and that reload is what the planted fake node sees.
 
-Only the low 21 bits are used to scan the trace, and that is sound because the
-arm64 KASLR slide is `MIN_KIMG_ALIGN` (2 MB) aligned: `static_site & 0x1fffff`
-is the same at runtime, and the full captured address gives the slide
-(`site0 - timer_site`). So a low21 that never matches is **not** a KASLR
-problem — it means the device is running a different *image* than the one the
-profile was derived from, even when `uname -r` is identical. Vendor builds
-share a GKI release string but not the vendor defconfig, and the
-`do_timer_create` call site moves with it (the 6.6.118 family already has
-`0x195d48`, `0x195d50`, `0x195d94` and `0x1a4dfc`). The binary now prints the
-call sites it actually captured (`observed call_site=… low21=… count=…`) when
-the profile's site matches nothing; port that device, do not relax the filter.
+The trace is scanned for the call site, but only its **page offset** (`& 0xfff`)
+is invariant: the arm64 KASLR slide's low 21 bits follow the image's physical
+load address on 6.18 (`early_map_kernel()` in `arch/arm64/kernel/pi/map_kernel.c`
+sets `kaslr_offset = pa_base % MIN_KIMG_ALIGN` and ORs in the 2 MB-aligned seed).
+So a site that never matches means either a different image (vendor builds share
+a GKI release string but not the vendor defconfig; the `do_timer_create` call
+site moves with it — the 6.6.118 family already has `0x195d48`, `0x195d50`,
+`0x195d94` and `0x1a4dfc`) or a size collision. That is the `SM-A066B` failure:
+`configured timer_site` had low21 `0x13bec`, the observed site `0x1bbbec`, slide
+`0x12195a8000` (not 2 MB aligned).
+
+The scan therefore matches `site & 0xfff` plus `bytes_req == bytes_alloc`
+(and votes among the matching exact sites, refusing a tie), so a same-size,
+same-page-offset call site in another function cannot be picked by mistake. The
+full captured `site` is still the slide anchor: `g_slide = site0 - timer_site`
+keeps the low bits the slide actually had. `timer_site_low21` is still derived
+for conf compatibility but no scan matches it. When nothing matches, the binary
+prints the sites it did capture (`observed call_site=… offset=… count=…`); port
+that device, do not relax the filter.
 
 ### `copy_process_low21` (F3)
 
@@ -473,7 +491,9 @@ The `task_struct` allocation is
 `copy_process()` directly (inlined `dup_task_struct`) or through a
 standalone `dup_task_struct` — read the return address from inside whichever
 body actually holds the `bl`. Take the low 21 bits of the return address
-(`bl` + 4) — the exploit scans trace records for that 21-bit match.
+(`bl` + 4) — the conf records that 21-bit tail, but the exploit matches its
+**page offset** (`& 0xfff`) plus the `task_alloc_bytes` size, for the same
+6.18 reason as `timer_site`.
 
 **Which of the two it is can differ inside one family.** The four 6.18.21
 Xiaomi payloads split both ways: `hongkong`/`madrid` keep a standalone
@@ -568,7 +588,13 @@ sizeof(task_struct) + that value`. Known outcomes: many images do not set it
 it, do not infer it from the version.
 
 `scan_task_allocs()` matches the conf value, the conf value `+ 0x310`, and
-`0x1640` (blazer's padded `task_struct`). The Pixel confs follow two
+`0x1640` (blazer's padded `task_struct`), **and** whatever object size
+`task_struct_cachep` reports in `/proc/slabinfo` on the running boot — that
+last one is authoritative, because the vendor extension is a boot parameter
+the firmware may or may not actually set. So a conf value that disagrees with
+the device's runtime size is not fatal: the Xiaomi 6.6.118 pair proves it,
+one profile (`task_alloc_bytes 0x14c0`) serving `dada` on OS4 and `klimt`
+booting without the parameter (`0x12c0`). The Pixel confs follow two
 conventions and both are correct: the 6.12 profiles carry
 `sizeof(task_struct) + 0x310 = 0x1750`, the 6.1 profiles carry the factory
 `0x12c0` (QEMU, which sets no vendor parameter, matches that one). Copy the
@@ -596,8 +622,11 @@ up. Say which of the two situations you are in.
 
 ### Sanity cross-checks
 
-- `timer_site_low21 == static_timer_site & 0x1fffff` and
-  `copy_process_low21 == <ret> & 0x1fffff` must agree.
+- `copy_process_low21 == <ret> & 0x1fffff` must agree, and both recorded sites
+  must be page-offset-unique among the image's same-size allocations: the scan
+  matches `site & 0xfff` plus the size, so a second call site that shares both
+  the page offset **and** the allocation size on the same kernel would be a
+  genuine ambiguity. `timer_site_low21` is derived, never matched.
 - `timer_alloc` is the `mov w1, #…` size at the cache creation; BTF
   `sizeof(k_itimer)` must match it.
 - `cred_req` is the `mov w1, #…` at `cred_init`; `cred_alloc = ALIGN(,64)`.
@@ -658,7 +687,10 @@ instead. Known `1` on 5.15 and 6.1; for 6.6+ let the QEMU run tell you — if
 **Invariants** (asserted by `--selfcheck`; F6 gate = 0 failures):
 
 - `slab_size == page_size << slab_order`.
-- `timer_site_low21` and `copy_process_low21` agree with the static forms.
+- `timer_site` is a 4-byte-aligned text address and `copy_process_low21` fits
+  in 21 bits; the runtime match is the page offset (`& 0xfff`) plus the
+  allocation size, because the KASLR slide's low 21 bits follow the physical
+  load address on 6.18. `--selfcheck` logs both effective offsets.
 - `cred_uid_off == usage width` (4 or 8); `fake_cred_off == 0x18`.
 - `fake_caps_off >= 0x28` (the `c[]` overlay clears `c[5]` only when
   `FAKE_CAPS_OFF/8 > 5`, else it collides with securebits).
@@ -701,7 +733,9 @@ makes tracefs writable by shell; it is not a substitute for the uid drop.
 Boot parameters are derived, not guessed:
 
 - `android_arch_task_struct_size=<vendor ext>` — without it `task_struct`
-  stays stock and the conf's `task_alloc_bytes` cannot match slabinfo.
+  stays stock. The scan also takes the runtime `task_struct_cachep` size from
+  `/proc/slabinfo`, so a conf with the extension still matches a phone that
+  does not set it; a conf without it matches a phone that does.
 - `slub_min_order=<slab_order>` — SLUB picks the order from online CPU count;
   a 4-vCPU VM would get order 0. This pins the phone's geometry.
 - 4K/16K Pixel pairs share a release string; `mass.py` selects by page size.
@@ -1049,7 +1083,8 @@ Grep the log; each line maps to one cause.
 | Log | Cause | Fix |
 |---|---|---|
 | `victim not captured` (alone) | in the **plant** path: the scan saw no `kmem_cache_alloc` record for the target pid in that attempt — usually the exec thread had already exited or the burst landed late. The plant loop retries it. In the **probe** path it is preceded by `explain_timer_scan()`, whose line names the real cause | fix whichever line `explain_timer_scan()` printed instead; a bare plant-path miss with no explanation is race noise, so check spray/settle before re-deriving F3 |
-| `no call_site has low21 … (conf timer_site=…)` followed by `observed call_site=… low21=…` | the profile's `timer_site` belongs to another image; same `uname -r` is not enough (the low21 is KASLR-invariant, so this is a text-layout difference, not a bad slide) | port that device's boot.img (F3) — the observed `low21` narrows it to a known build; never relax the filter, the same value anchors the slide |
+| `no call_site has page offset … (conf timer_site=…)` followed by `observed call_site=… offset=…` | the profile's `timer_site` belongs to another image; same `uname -r` is not enough (the page offset is KASLR-invariant, so this is a text-layout difference, not a bad slide) | port that device's boot.img (F3) — the observed `offset` narrows it to a known build; never relax the filter, the same value anchors the slide |
+| `… do use page offset …, but they come from N distinct call_sites with no clear majority` | the profile's `timer_site` **is** in this image, but another allocation of the same size shares its page offset, so `vote_site()` cannot pick between them | confirm `timer_site` on the disassembly (the `x0` from `posix_timers_cache`), then check whether the other site is a real same-size allocation; widening the match would plant against the wrong object |
 | `N kmem_cache_alloc records …, none with bytes_req == bytes_alloc == …` | the trace works but `posix_timers_cache` has another object size | re-derive `timer_alloc` from `sizeof(struct k_itimer)`; compare `obj=` in the slabinfo line |
 | `the trace holds no kmem_cache_alloc record for pid …` | the `kmem:kmem_cache_alloc` event is not recording (tracefs instance without the event, or the enable write was rejected) | the binary now retries through `events/kmem/<event>/enable`; if it persists, check the tracefs instance |
 | `[!] kmem:… is not enabled (…)` | the event's `enable` file was **readable** and did not say `1` after both the `rss_stat` trigger and a direct write. A denied read is not this row: tracefs creates `enable` 0440 root on vendor builds and the exploit runs as shell, so the readback is skipped and the capture is the evidence | check that `TR` is the instance the exploit reads and that the event exists; a real refusal means the event is off |
@@ -1179,9 +1214,9 @@ of record.
     profile's `defex_creds_hash` and manager package — and logs each one as
     `[force] ... so the run is readable as "ran anyway, this far off"`. It does
     not relax what cannot produce a coherent plant: a missing required field, a
-    `slab_size` that is not `page_size << slab_order`, a non-power-of-two size,
-    or a self-inconsistent `timer_site`. Expect a forced run with another
-    kernel's offsets to reach `no call_site has low21` and then
+    `slab_size` that is not `page_size << slab_order`, or a non-power-of-two
+    size. Expect a forced run with another kernel's offsets to reach
+    `no call_site has page offset` and then
     `base calibration failed`; that is the profile being wrong, not a bug in
     the flag. The app exposes it in Settings → Kernel profile and classifies
     such a run as `profile_forced`, so a test is never counted as a real

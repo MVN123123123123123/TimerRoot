@@ -104,6 +104,8 @@ public class UserService extends IUserService.Stub {
     private static final String SAMSUNG_ASSET = "assets/samsung/libksud.so";
     private static final String WORK_DIR = "/data/local/tmp/w";
     private static final String KSUD = WORK_DIR + "/ksud";
+    /** ksud path of the last stage, written by the stage script itself. */
+    private static final String KSUD_PATH = "/data/local/tmp/ksud_path";
     private static final String SU_CMD = "/data/local/tmp/timer-root-cmd.sh";
     /**
      * Rolling store of previously installed binaries. Every replacement first
@@ -2197,6 +2199,27 @@ public class UserService extends IUserService.Stub {
         if (ksud == null) {
             return "soft restart unavailable: no ksud found (is KernelSU loaded?)";
         }
+        /*
+         * ksud switches to the init group through su, and without that switch
+         * the just-loaded module's post-fs-data scripts fail (permission
+         * denied), the restarted zygote gets no Zygisk, and a Zygisk module
+         * such as Vector then restarts system_server until the phone reboots.
+         * Right after a late load the manager has not installed su yet, so
+         * install it the way the manager does before restarting.
+         */
+        if (!suInstalled() && !samsungMode()) {
+            execRoot(ksud + " install >/dev/null 2>&1; echo done");
+        }
+        for (int i = 0; i < 40 && !suInstalled(); i++) {
+            try {
+                Thread.sleep(250);
+            } catch (InterruptedException ignored) {
+                break;
+            }
+        }
+        if (!suInstalled()) {
+            return "soft restart unavailable: /system/bin/su is missing";
+        }
         if (execStatus("/system/bin/su -c '" + ksud
                 + " soft-reboot --help' >/dev/null 2>&1", 15000) != 0) {
             return "soft restart unavailable: " + ksud
@@ -2245,10 +2268,16 @@ public class UserService extends IUserService.Stub {
     }
 
     /**
-     * Locates a ksud binary through KSU's own su, which is the only shell that
-     * can read /data/adb from the shell uid.
+     * Locates a ksud binary. The stage records the path it used: that is the
+     * only way to find it right after a late load, because the manager has not
+     * installed /system/bin/su yet and su is what makes /data/adb readable.
+     * The recorded path is used as-is; it was executable when the stage ran.
      */
     private String findKsud() {
+        String staged = execOut("cat " + KSUD_PATH + " 2>/dev/null").trim();
+        if (staged.startsWith("/") && !staged.contains(" ")) {
+            return staged;
+        }
         String out = execOutTimeout("/system/bin/su -c 'command -v ksud || "
                 + "ls /data/adb/ksud /data/adb/ksu/bin/ksud 2>/dev/null | head -n1'",
                 15000);
@@ -2259,6 +2288,16 @@ public class UserService extends IUserService.Stub {
             }
         }
         return null;
+    }
+
+    /**
+     * True once the manager's installer has put su into /system. ksud reaches
+     * the init group only through su, so its absence is what makes an early
+     * restart fail (see {@link #softRestart()}).
+     */
+    private static boolean suInstalled() {
+        java.io.File su = new java.io.File("/system/bin/su");
+        return su.exists() && su.canExecute();
     }
 
     /** Runs a command and returns its exit status, or -1 on any failure. */

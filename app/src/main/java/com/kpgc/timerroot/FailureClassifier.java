@@ -139,6 +139,11 @@ final class FailureClassifier {
             new Sig("timer_alloc_wrong", DETERMINISTIC, null,
                     "none with bytes_req"),
             new Sig("timer_site_wrong", DETERMINISTIC, null,
+                    "no call_site has page offset",
+                    /* the page offset occurred, but two sites tie: the profile
+                     * itself is ambiguous on this image */
+                    "distinct call_sites with no clear majority",
+                    /* pre-6.18 binaries matched the 21-bit tail */
                     "no call_site has low21",
                     "text layout differs from the profile"),
             new Sig("slab_geometry_wrong", DETERMINISTIC, null,
