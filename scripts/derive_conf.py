@@ -287,6 +287,102 @@ def get_symbol_sizes(path):
     return sizes
 
 
+def _scan_module_names(paths):
+    """Module names from ramdisk blobs (raw or LZ4) and .ko files."""
+    names = set()
+    for path in paths:
+        if path.endswith('.ko'):
+            names.add(os.path.basename(path))
+        try:
+            data = Path(path).read_bytes()
+        except OSError:
+            continue
+        if data[:4] in (b'\x04\x22\x4d\x18', b'\x02\x21\x4c\x18'):
+            try:
+                res = subprocess.run(['lz4', '-d', '-c', path],
+                                     capture_output=True)
+                if res.returncode == 0:
+                    data = res.stdout
+            except OSError:
+                continue
+        for m in re.finditer(rb'([A-Za-z0-9_-]+\.ko)(?:\x00|\s|$)',
+                             data):
+            names.add(m.group(1).decode('ascii'))
+    return names
+
+
+def vendor_boot_modules(vendor_boot_img):
+    """
+    Module names in vendor_boot's vendor_ramdisk (for vivo vendor guard
+    detection).  Handles raw or LZ4-compressed cpio blobs without unpacking
+    them: module filenames are plain ASCII inside the archive.
+    """
+    if not vendor_boot_img:
+        return set()
+    if not os.path.exists(vendor_boot_img):
+        raise DeriveError(f"vendor_boot path does not exist: "
+                          f"{vendor_boot_img}")
+    if os.path.isdir(vendor_boot_img):
+        entries = []
+        for root, _dirs, files in os.walk(vendor_boot_img):
+            for f in files:
+                if 'ramdisk' in f or f.endswith('.ko'):
+                    entries.append(os.path.join(root, f))
+        return _scan_module_names(entries)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        unpacked = materialize_artifact(vendor_boot_img,
+                                        os.path.join(tmpdir,
+                                                     'vendor_boot.img'))
+        out_dir = os.path.join(tmpdir, 'unpacked')
+        os.mkdir(out_dir)
+        result = subprocess.run(
+            ['unpack_bootimg', '--boot_img', unpacked, '--out', out_dir],
+            capture_output=True, text=True)
+        if result.returncode != 0:
+            raise DeriveError(f"unpack_bootimg: "
+                              f"{result.stderr.strip()[:400]}")
+        entries = []
+        for fname in os.listdir(out_dir):
+            if 'ramdisk' in fname or fname.endswith('.ko'):
+                entries.append(os.path.join(out_dir, fname))
+        return _scan_module_names(entries)
+
+
+def add_vivo_vendor_fields(conf, symbols, args, btf, mods=None):
+    """Populate the optional vivo vendor guard fields from kallsyms."""
+    found = []
+    tp = symbols.get('__tracepoint_sys_exit')
+    if tp:
+        # struct tracepoint.funcs is 0x48 on 6.6/6.12 but 0x40 on 6.1
+        # (no probestub field), so take the offset from BTF rather than
+        # hardcoding it.  Zeroing it stops vr.ko's sys_exit probe loop that
+        # kills the uid-0 child before it can report.
+        tp_funcs_off = btf.get('tracepoint', {}).get('funcs')
+        if tp_funcs_off is None:
+            raise DeriveError("vivo profile: BTF has no tracepoint.funcs")
+        conf['vr_tp_sys_exit_funcs'] = tp + tp_funcs_off
+        found.append('vr_tp_sys_exit_funcs')
+    for key, sym in (('sig_enforce', 'sig_enforce'),
+                     ('module_blacklist', 'module_blacklist'),
+                     ('kptr_restrict', 'kptr_restrict'),
+                     ('perf_event_paranoid', 'sysctl_perf_event_paranoid')):
+        if symbols.get(sym):
+            conf[key] = symbols[sym]
+            found.append(key)
+    if mods is None:
+        mods = vendor_boot_modules(args.vendor_boot)
+    if 'hooks_defend.ko' in mods:
+        for key, sym in (('module_notify_list', 'module_notify_list'),
+                         ('modules', 'modules'),
+                         ('load_module', 'load_module')):
+            if symbols.get(sym):
+                conf[key] = symbols[sym]
+                found.append(key)
+    if not conf.get('vr_tp_sys_exit_funcs'):
+        raise DeriveError("vivo profile: __tracepoint_sys_exit missing")
+    print("[+] vivo vendor fields: " + ", ".join(found))
+
+
 # ---------------------------------------------------------------------------
 # Disassembly
 # ---------------------------------------------------------------------------
@@ -1286,6 +1382,16 @@ def derive(args):
         'selinux_sid_kernel': 1,
         'fullcap': 0x1ffffffffff,
     }
+    vivo = getattr(args, 'vivo', False)
+    mods = None
+    if not vivo and getattr(args, 'vendor_boot', None):
+        try:
+            mods = vendor_boot_modules(args.vendor_boot)
+        except DeriveError:
+            mods = set()
+        vivo = 'vr.ko' in mods
+    if vivo:
+        add_vivo_vendor_fields(conf, symbols, args, btf, mods)
     if args.samsung:
         conf.update({
             'samsung_mode': 1,
@@ -1362,6 +1468,20 @@ def validate(conf):
     if not conf['timer_site'] >= conf['linear_max']:
         problems.append("timer_site below linear_max (image must be above "
                         "the direct map)")
+    aligned = {
+        'vr_tp_sys_exit_funcs': 8,
+        'module_blacklist': 8,
+        'kptr_restrict': 4,
+        'perf_event_paranoid': 4,
+        'module_notify_list': 8,
+        'modules': 8,
+        'load_module': 4,
+    }
+    aligned['sig_enforce'] = 1
+    for key, align in aligned.items():
+        val = conf.get(key)
+        if val and (val < conf['linear_max'] or val & (align - 1)):
+            problems.append(f"{key} is not an aligned image address")
     if conf.get('samsung_mode'):
         if not conf.get('defex_creds_hash'):
             problems.append("Samsung profile has no defex_creds_hash")
@@ -1457,6 +1577,17 @@ def write_conf(conf, output_path, device_name):
         f'selinux_blob_off = 0x{conf["selinux_blob_off"]:x}',
         f'selinux_sid_kernel = {conf["selinux_sid_kernel"]}',
     ]
+    vivo_keys = (
+        'vr_tp_sys_exit_funcs', 'sig_enforce', 'module_blacklist',
+        'kptr_restrict', 'perf_event_paranoid', 'module_notify_list',
+        'modules', 'load_module',
+    )
+    if any(conf.get(k) for k in vivo_keys):
+        lines.append('')
+        lines.append('# vivo vendor guards (optional; zero/absent skips the gate)')
+        for k in vivo_keys:
+            if conf.get(k):
+                lines.append(f'{k} = {h(conf[k])}')
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     Path(output_path).write_text('\n'.join(lines) + '\n')
     print(f"\n[+] wrote {output_path}")
@@ -1560,6 +1691,8 @@ def main():
                          'without --vendor-boot otherwise)')
     ap.add_argument('--samsung', action='store_true',
                     help='emit a Samsung profile with DEFEX/KDP fields')
+    ap.add_argument('--vivo', action='store_true',
+                    help='emit optional vivo vendor guard symbol fields')
     ap.add_argument('--inspect-samsung', action='store_true',
                     help='print Samsung symbol/site/DEFEX evidence without '
                          'requiring BTF or writing a conf')

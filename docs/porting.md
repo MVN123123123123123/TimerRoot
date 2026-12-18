@@ -523,6 +523,13 @@ scripts/derive_conf.py \
   --android-release 17 --slab-order 1
 ```
 
+For vivo, pass `--vivo` to also emit the optional vendor guard fields
+(`vr_tp_sys_exit_funcs`, `sig_enforce`, `module_blacklist`, `kptr_restrict`,
+`perf_event_paranoid`, and the `hooks_defend` fields when that module is in
+the vendor ramdisk). The script also auto-detects `vr.ko` when
+`--vendor-boot` is supplied. The tracepoint offset comes from BTF, so it is
+`0x48` on 6.6/6.12 and `0x40` on 6.1.
+
 `--image` accepts a raw Image, a gzip/LZ4 kernel, or an Android `boot.img`;
 `--boot-img` is an explicit alternative. `--vmlinux` may be omitted and is
 reconstructed with `vmlinux-to-elf`. Compressed `vendor_boot.img.lz4` is
@@ -952,6 +959,29 @@ The uid/euid repair is required on the plain `fake` path too, not only under
 the high 32 bits of a kernel pointer; `execve` treats that as a setuid
 transition and zeroes the permitted/effective capabilities, so
 `ksud late-load` exits 0 and loads nothing.
+
+---
+
+## vivo profiles in brief
+
+vivo/iQOO profiles add optional vendor guard fields; a zero/absent field
+skips that gate, so non-vivo profiles behave exactly as before:
+
+- `vr_tp_sys_exit_funcs` (`__tracepoint_sys_exit + BTF tracepoint.funcs`):
+  `vr.ko`'s sys_exit probe silently kills the uid-0 child before it reports
+  (`child report missing`, exit status 0). The binary zeroes this pointer
+  before planting uid/euid, so plain `shell` mode works.
+- `sig_enforce`, `module_blacklist`, `kptr_restrict`, `perf_event_paranoid`:
+  cleared by the `CVE_KSU_MODE=1` KernelSU/LKM endgame before `finit_module`.
+- `module_notify_list`, `modules`, `load_module`: emitted only for profiles
+  whose vendor boot has `hooks_defend.ko` (X Fold5), for the tracefs reader
+  and notifier-head check.
+
+Generate with `derive_conf.py --vivo` (or just pass `--vendor-boot`; `vr.ko`
+is detected automatically). The `struct tracepoint.funcs` offset comes from
+BTF (`0x48` on 6.6/6.12, `0x40` on 6.1). The KSU env entry points are
+`CVE_KSU_MODE=1`, `CVE_KSU_KO`, `CVE_KSU_PATCHED`, `CVE_KSU_SYMS` and
+`CVE_KREL`; the `kopatch` subcommand patches the LKM for the leaked slide.
 
 ---
 

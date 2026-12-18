@@ -2,6 +2,7 @@
 """Focused tests for derive_conf.py's fail-closed Samsung derivations."""
 
 import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -121,6 +122,121 @@ class OutputTests(unittest.TestCase):
             self.assertIn(f'defex_creds_hash = 0x{conf["defex_creds_hash"]:016x}',
                           text)
             self.assertIn('samsung_package = "me.weishu.kernelsu"', text)
+
+
+class VivoVendorTests(unittest.TestCase):
+    def test_vendor_boot_modules_raw_and_lz4(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'vendor_ramdisk00').write_bytes(
+                b'070701...vr.ko\x00hooks_defend.ko\x00')
+            raw = root / 'blob'
+            raw.write_bytes(b'\x00\x00vendor_ramdisk\x00vivo_bsp_security.ko\x00')
+            lz4 = root / 'vendor_ramdisk01'
+            subprocess.run(['lz4', '-q', '-f', str(raw), str(lz4)],
+                           check=True)
+            mods = dc.vendor_boot_modules(str(root))
+            self.assertEqual(
+                mods, {'vr.ko', 'hooks_defend.ko', 'vivo_bsp_security.ko'})
+            self.assertIn('hooks_defend.ko', mods)
+
+    def test_vendor_boot_modules_reads_image_before_temp_cleanup(self):
+        def fake_run(cmd, **kwargs):
+            if cmd and cmd[0] == 'unpack_bootimg':
+                out = Path(cmd[cmd.index('--out') + 1])
+                (out / 'vendor_ramdisk00').write_bytes(
+                    b'\x00ramdisk\x00hooks_defend.ko\x00')
+                return SimpleNamespace(returncode=0, stderr='')
+            raise AssertionError(cmd)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vb = Path(tmp) / 'vendor_boot.img'
+            vb.write_bytes(b'x')
+            with mock.patch.object(dc, 'materialize_artifact',
+                                   return_value=str(vb)), \
+                 mock.patch.object(dc.subprocess, 'run',
+                                   side_effect=fake_run):
+                mods = dc.vendor_boot_modules(str(vb))
+            self.assertEqual(mods, {'hooks_defend.ko'})
+
+    def test_add_vivo_fields_takes_tracepoint_offset_from_btf(self):
+        symbols = {
+            '__tracepoint_sys_exit': 0xffffffc00a2d1860,
+            'sig_enforce': 0xffffffc00a34d910,
+            'module_blacklist': 0xffffffc00a34d8a8,
+            'kptr_restrict': 0xffffffc00a0ed4f8,
+            'sysctl_perf_event_paranoid': 0xffffffc00a0db5bc,
+            'module_notify_list': 0xffffffc00a17e340,
+            'modules': 0xffffffc00a17e330,
+            'load_module': 0xffffffc0081858cc,
+        }
+        args = SimpleNamespace(vendor_boot=None)
+        with mock.patch.object(dc, 'vendor_boot_modules', return_value=set()):
+            conf = {}
+            dc.add_vivo_vendor_fields(
+                conf, symbols, args, {'tracepoint': {'funcs': 0x40}})
+        self.assertEqual(conf['vr_tp_sys_exit_funcs'],
+                         0xffffffc00a2d1860 + 0x40)
+        self.assertEqual(conf['sig_enforce'], symbols['sig_enforce'])
+        self.assertEqual(conf['perf_event_paranoid'],
+                         symbols['sysctl_perf_event_paranoid'])
+        self.assertNotIn('module_notify_list', conf)
+
+        with mock.patch.object(dc, 'vendor_boot_modules',
+                               return_value={'hooks_defend.ko'}):
+            conf = {}
+            dc.add_vivo_vendor_fields(
+                conf, symbols, args, {'tracepoint': {'funcs': 0x48}})
+        self.assertEqual(conf['vr_tp_sys_exit_funcs'],
+                         0xffffffc00a2d1860 + 0x48)
+        self.assertEqual(conf['module_notify_list'],
+                         symbols['module_notify_list'])
+        self.assertEqual(conf['modules'], symbols['modules'])
+        self.assertEqual(conf['load_module'], symbols['load_module'])
+
+        with self.assertRaisesRegex(dc.DeriveError, 'tracepoint.funcs'):
+            dc.add_vivo_vendor_fields({}, symbols, args, {})
+
+    def test_add_vivo_fields_requires_sys_exit(self):
+        args = SimpleNamespace(vendor_boot=None)
+        with mock.patch.object(dc, 'vendor_boot_modules', return_value=set()):
+            with self.assertRaisesRegex(dc.DeriveError, 'sys_exit'):
+                dc.add_vivo_vendor_fields(
+                    {}, {}, args, {'tracepoint': {'funcs': 0x48}})
+
+    def test_vivo_conf_write_and_validation(self):
+        root = Path(__file__).resolve().parents[1]
+        profile = root / 'conf/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf'
+        conf = {}
+        for line in profile.read_text().splitlines():
+            line = line.split('#', 1)[0].strip()
+            if '=' not in line:
+                continue
+            key, value = (part.strip() for part in line.split('=', 1))
+            conf[key] = value.strip('"') if value.startswith('"') else int(value, 0)
+        conf.setdefault('fake_caps_off',
+                        conf['fake_cred_off'] + conf['cred_cap_off'])
+        conf.setdefault('pcp_free', 0)
+        self.assertEqual(dc.validate(conf), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'vivo.conf'
+            dc.write_conf(conf, output, 'vivo test')
+            text = output.read_text()
+            self.assertIn('# vivo vendor guards (optional; zero/absent skips '
+                          'the gate)', text)
+            self.assertIn(f'vr_tp_sys_exit_funcs = '
+                          f'0x{conf["vr_tp_sys_exit_funcs"]:016x}', text)
+            self.assertIn(f'kptr_restrict = '
+                          f'0x{conf["kptr_restrict"]:016x}', text)
+            self.assertIn(f'perf_event_paranoid = '
+                          f'0x{conf["perf_event_paranoid"]:016x}', text)
+        bad = dict(conf)
+        bad['vr_tp_sys_exit_funcs'] = conf['linear_max'] - 8
+        self.assertTrue(any('vr_tp_sys_exit_funcs' in p
+                            for p in dc.validate(bad)))
+        bad = dict(conf)
+        bad['kptr_restrict'] = conf['kptr_restrict'] + 2
+        self.assertTrue(any('kptr_restrict' in p for p in dc.validate(bad)))
 
 
 class SiteTests(unittest.TestCase):

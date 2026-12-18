@@ -1011,6 +1011,29 @@ profile without BTF.
 
 ---
 
+## 9b. vivo vendor guards (`vr.ko`)
+
+vivo/iQOO kernels ship `vr.ko` in the `vendor_boot` ramdisk. It probes
+`__tracepoint_sys_exit` and silently kills a task whose cred becomes uid 0; the
+parent sees `child report missing` and `child exit status=0` after both cred
+plants landed. Profiles carry optional guard fields (zero or absent skips that
+step, so other vendors are unchanged):
+
+- `vr_tp_sys_exit_funcs` = `__tracepoint_sys_exit` + BTF
+  `struct tracepoint.funcs` offset (`0x48` on 6.6/6.12, `0x40` on 6.1).
+  The binary zeroes it before planting credentials (`vr_neutralize`).
+- `sig_enforce`, `module_blacklist`, `kptr_restrict`, `perf_event_paranoid`
+  are the module-load gates for the KernelSU/LKM chain.
+- `module_notify_list`, `modules`, `load_module` are only emitted when
+  `hooks_defend.ko` is present in the vendor ramdisk (X Fold5).
+
+`derive_conf.py --vivo` emits these from the build's own kallsyms/BTF (it also
+auto-detects `vr.ko` when `--vendor-boot` is passed). `CVE_KSU_MODE=1` runs
+the LKM endgame (patched module + guard clears + `finit_module`); plain
+`shell` mode only needs `vr_tp_sys_exit_funcs`.
+
+---
+
 ## 10. Endgame layout rules
 
 The fake cred must satisfy all of these, or the erase damages it:
