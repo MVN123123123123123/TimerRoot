@@ -27,6 +27,11 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+case "$OUT" in
+    /*) ;;
+    *) OUT="$PWD/$OUT" ;;
+esac
+
 [ -x "$CC" ] || { echo "error: no clang at $CC (set NDK)" >&2; exit 1; }
 
 WORK="$(mktemp -d)"
