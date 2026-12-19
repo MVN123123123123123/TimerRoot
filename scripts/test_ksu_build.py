@@ -209,6 +209,14 @@ class ManifestTests(unittest.TestCase):
 
 
 class PublishTests(unittest.TestCase):
+    def setUp(self):
+        # ensure_release() shells out to `gh` and the publish tests must never
+        # touch a real release (one test run really created a `tag` release).
+        patches = [mock.patch.object(kb, 'ensure_release')]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_merge_keeps_the_previous_targets(self):
         previous = {'targets': [{'release': 'a', 'artifacts': {}}]}
         built = {'b': {'release': 'b', 'artifacts': {}}}

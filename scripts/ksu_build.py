@@ -19,7 +19,11 @@ signing certificate it was built against (`EXPECTED_SIZE`/`EXPECTED_HASH` in
 
 Nothing is shipped in the APK.  The files are release assets that the app
 downloads for exactly one device after the user picks the manager target.
-See "KernelSU pair per build" in `docs/porting.md`.
+They live on their own `ksu` release tag, not on the app's release: 276 files
+would bury the four assets a user opens that page for, and the pair is
+compiled from the kernel banner and the manager certificate, so it does not
+depend on the app channel.  See "KernelSU pair per build" in
+`docs/porting.md`.
 
 Inputs come from the workspace itself:
 
@@ -681,6 +685,7 @@ def publish(out_dir: Path, manifest_path: Path, tag: str,
         print('[!] nothing to publish: the manifest has no targets',
               file=sys.stderr)
         return 1
+    ensure_release(tag)
     names = published_names(targets)
     have = release_assets(tag)
     if manifest_only:
@@ -731,6 +736,28 @@ def publish(out_dir: Path, manifest_path: Path, tag: str,
     print(f'[+] published {len(local)} file(s) and the manifest for '
           f'{len(targets)} target(s) to {tag}')
     return 0
+
+
+def ensure_release(tag: str) -> None:
+    """Creates the release tag when it does not exist yet.
+
+    The pair lives on its own `ksu` tag so the app's release page keeps its
+    handful of assets. That release carries only a manifest and the artifacts
+    `scripts/ksu_build.py` uploads, so it is created empty and is not the
+    "latest" release: a phone's update check must keep resolving to the app.
+    """
+    result = subprocess.run(['gh', 'release', 'view', tag],
+                            capture_output=True, text=True)
+    if result.returncode == 0:
+        return
+    print(f'[+] creating the {tag} release for the KernelSU artifacts')
+    run(['gh', 'release', 'create', tag,
+         '--title', 'KernelSU pairs',
+         '--notes', 'Per-build KernelSU `ksud` and module pairs, one per '
+                    'supported Samsung kernel banner and manager family. '
+                    'The app downloads them; `kernelsu.json` in this release '
+                    'is the manifest it reads.',
+         '--latest=false', '--prerelease'], check=True)
 
 
 def unaudited(built: dict) -> list[str]:
@@ -789,8 +816,9 @@ def main() -> int:
     parser.add_argument('--publish', action='store_true',
                         help='upload the manifest and its artifacts to '
                              '--tag after a clean build')
-    parser.add_argument('--tag', default='bingchiling',
-                        help='release tag to publish to')
+    parser.add_argument('--tag', default='ksu',
+                        help='release tag to publish to (default: the shared '
+                             '`ksu` tag, not the app release)')
     parser.add_argument('--prune', action='store_true',
                         help='delete published ksud/module assets the manifest '
                              'no longer names')

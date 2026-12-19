@@ -32,12 +32,17 @@ import java.util.Map;
 final class KsuTargets {
 
     /**
-     * Release download base. scripts/ksu_build.py writes the manifest next to
-     * the APK, and every artifact file name in it is relative to this.
+     * Release download base for the KernelSU pairs.
+     *
+     * `scripts/ksu_build.py` publishes to its own `ksu` tag, not to the one
+     * that carries the app: 276 pair files would bury the four assets a user
+     * opens the release page for. The pair does not depend on the app channel
+     * (it is compiled from the kernel banner and the manager certificate), so
+     * the stable and beta APKs read the same manifest.
      */
     static final String BASE =
             "https://github.com/MVN123123123123123/chillets-laboratory"
-                    + "/releases/download/bingchiling";
+                    + "/releases/download/ksu";
     static final String MANIFEST_URL = BASE + "/kernelsu.json";
 
     /** Largest accepted ksud: the built binary is about 5 MB. */

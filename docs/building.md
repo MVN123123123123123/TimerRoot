@@ -163,13 +163,17 @@ replaced. The app fetches
 Stable builds compare that asset's hash with the installed binary and show a
 Home reminder when they differ. `.github/workflows/beta-timer.yml` patches
 `BinaryUpdateChecker.BINARY_UPDATE_CHECK` to false, since the beta channel
-already force-refreshes its own asset, and rewrites the KernelSU download base
-in `KsuTargets.BASE` to the beta tag so a beta install pairs with the beta
-`ksud`.
+already force-refreshes its own asset.
 
 The `ksud-*` and `kernelsu-*.ko` assets are not built here: see
 [Samsung KernelSU pair](#samsung-kernelsu-pair), which runs on a workstation
-because the symbol audit needs the factory Images.
+because the symbol audit needs the factory Images. They live on their own
+release tag, `ksu`, not on the app's: 276 files would bury the four assets
+this page is for, and the pair does not depend on the app channel (it is
+compiled from the kernel banner and the manager certificate), so `bingchiling`
+and `beta` read the same manifest. The `ksu` release is created with
+`--latest=false` and marked as a prerelease, so a phone's update check keeps
+resolving to the app.
 
 ## Adding a kernel profile
 
@@ -204,6 +208,11 @@ whose files are still missing. `--manifest-only` replaces just the manifest,
 for a change to its metadata (a manager's `versionName`, a label) that leaves
 the artifacts' bytes alone. The requirements are listed under "KernelSU pair
 per build" in [Porting a kernel](porting.md#kernelsu-pair-per-build).
+
+Everything goes to the `ksu` release tag, which `--publish` creates as a
+prerelease on first use. It is deliberately not the app release: the app pages
+stay at four assets, and the pair is compiled from the kernel banner and the
+manager certificate, so stable and beta read the same manifest.
 
 For a readable walkthrough of the whole process see
 [Porting a kernel](porting.md). Use [SKILL.md](../SKILL.md) for the F1-F16

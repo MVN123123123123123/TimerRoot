@@ -961,8 +961,10 @@ endgame; profiles live in `conf/samsung/samsung-<device>-<release>.conf`.
   APK only works for the kernel it was built on: the module embeds the
   vermagic and the manager certificate. `scripts/ksu_build.py --all --publish`
   builds both families for every auditable banner and publishes them plus
-  `kernelsu.json`; details in `docs/porting.md#kernelsu-pair-per-build`. A
-  Samsung profile is not usable on a phone until its pair is published.
+  `kernelsu.json` to their own `ksu` release tag, so neither app release page
+  fills up with 276 files; details in
+  `docs/porting.md#kernelsu-pair-per-build`. A Samsung profile is not usable
+  on a phone until its pair is published.
 
 ```sh
 scripts/derive_conf.py --image Image --vendor-boot vendor_boot.img.lz4 \

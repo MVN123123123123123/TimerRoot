@@ -187,18 +187,21 @@ jobs:
           grep -q 'RELEASE_TAG = "beta"' "$f"
           ! grep -q 'RELEASE_TAG = "latest"' "$f"
 
-      # The per-device KernelSU artifacts are published by scripts/ksu_build.py
-      # under the same tag as the rest of the release, so the beta APK must
-      # read the beta manifest. Without this a beta install would pair itself
-      # with the stable ksud and quietly run the stable channel.
-      - name: Point KernelSU downloads at the beta release
+      # The per-device KernelSU artifacts have their own `ksu` tag, shared by
+      # both channels: the pair is compiled from the kernel banner and the
+      # manager certificate, not from the app channel, and 276 of them would
+      # bury the four assets the release page is for. This step used to
+      # rewrite the base to `beta`; now it only proves the base is still the
+      # shared tag, so a rename cannot leave the beta APK pointing at a tag
+      # that no longer has the manifest.
+      - name: Check the KernelSU download base
         shell: bash
         run: |
           set -euo pipefail
           f=app/src/main/java/com/kpgc/timerroot/KsuTargets.java
-          sed -i 's#/releases/download/bingchiling"#/releases/download/beta"#' "$f"
-          grep -q '/releases/download/beta' "$f"
-          ! grep -q '/releases/download/bingchiling' "$f"
+          grep -q '/releases/download/ksu"' "$f"
+          ! grep -q '/releases/download/bingchiling"' "$f"
+          ! grep -q '/releases/download/beta"' "$f"
 
       # This channel force-refreshes the rolling beta binary on every run, so
       # the stable-only binary reminder must stay off: it would compare the

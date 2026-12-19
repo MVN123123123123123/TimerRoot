@@ -954,7 +954,10 @@ for one exact `vermagic` and for one manager certificate: `EXPECTED_SIZE`/
 `EXPECTED_HASH` in `kernel/manager/apk_sign.c` are compiled in, and both
 published families use the package `me.weishu.kernelsu`. Nothing ships in the
 APK; `scripts/ksu_build.py` builds the pairs and publishes them (manifest
-`kernelsu.json` plus `ksud-*` and `kernelsu-*.ko`) to the release tag.
+`kernelsu.json` plus `ksud-*` and `kernelsu-*.ko`) to the dedicated `ksu`
+release tag. They are kept off the app's `bingchiling`/`beta` releases: 276
+files would bury the four assets those pages exist for, and the pair does not
+depend on the channel, so both APKs read one manifest.
 
 - `--manager upstream` is KernelSU v3.2.5 plus
   `scripts/patches/KernelSU-v3.2.5-samsung-kdp-rkp-defex.patch` (KDP/DEFEX
