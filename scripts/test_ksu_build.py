@@ -212,10 +212,39 @@ class PublishTests(unittest.TestCase):
     def setUp(self):
         # ensure_release() shells out to `gh` and the publish tests must never
         # touch a real release (one test run really created a `tag` release).
+        self.real_ensure_release = kb.ensure_release
         patches = [mock.patch.object(kb, 'ensure_release')]
         for patcher in patches:
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def test_ensure_release_creates_a_prerelease_that_is_not_latest(self):
+        # `ksu` must not become the repository's "latest" release, or the
+        # app's update check would resolve to a page with no APK on it.
+        calls = []
+        with mock.patch.object(kb.subprocess, 'run',
+                               return_value=subprocess.CompletedProcess(
+                                   ['gh'], 1, '', 'release not found')), \
+             mock.patch.object(kb, 'run',
+                               side_effect=lambda cmd, **kw: calls.append(
+                                   list(cmd))):
+            self.real_ensure_release('ksu')
+        self.assertEqual(len(calls), 1, calls)
+        cmd = calls[0]
+        self.assertEqual(cmd[:4], ['gh', 'release', 'create', 'ksu'])
+        self.assertIn('--prerelease', cmd)
+        self.assertIn('--latest=false', cmd)
+
+    def test_ensure_release_leaves_an_existing_release_alone(self):
+        calls = []
+        with mock.patch.object(kb.subprocess, 'run',
+                               return_value=subprocess.CompletedProcess(
+                                   ['gh'], 0, 'ksu', '')), \
+             mock.patch.object(kb, 'run',
+                               side_effect=lambda cmd, **kw: calls.append(
+                                   list(cmd))):
+            self.real_ensure_release('ksu')
+        self.assertEqual(calls, [])
 
     def test_merge_keeps_the_previous_targets(self):
         previous = {'targets': [{'release': 'a', 'artifacts': {}}]}
