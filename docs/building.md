@@ -163,7 +163,13 @@ replaced. The app fetches
 Stable builds compare that asset's hash with the installed binary and show a
 Home reminder when they differ. `.github/workflows/beta-timer.yml` patches
 `BinaryUpdateChecker.BINARY_UPDATE_CHECK` to false, since the beta channel
-already force-refreshes its own asset.
+already force-refreshes its own asset, and rewrites the KernelSU download base
+in `KsuTargets.BASE` to the beta tag so a beta install pairs with the beta
+`ksud`.
+
+The `ksud-*` and `kernelsu-*.ko` assets are not built here: see
+[Samsung KernelSU pair](#samsung-kernelsu-pair), which runs on a workstation
+because the symbol audit needs the factory Images.
 
 ## Adding a kernel profile
 
@@ -175,6 +181,29 @@ change is needed. The profile must be derived from the exact factory
 A profile whose kernel lacks `CONFIG_POSIX_CPU_TIMERS_TASK_WORK` does not go
 here: put it in `conf/unsupported/`, which is excluded from the APK and from a
 default `mass.py` sweep. See that directory's `README.md`.
+
+## Samsung KernelSU pair
+
+Samsung mode needs a `ksud` and a kernel module built for the phone's exact
+banner, so a Samsung profile is not usable until its pair is published.
+`scripts/ksu_build.py` builds both manager families from the profile's
+`release_prefix` and `ksu_kmi`:
+
+```bash
+scripts/ksu_build.py --list                      # targets and their KMI
+scripts/ksu_build.py --release <banner>          # one device, both managers
+scripts/ksu_build.py --all --publish             # every auditable target
+scripts/ksu_build.py --publish --manifest-only   # only kernelsu.json changed
+```
+
+A build runs here rather than in CI: the symbol audit compares every undefined
+module symbol against the factory kernel's kallsyms, and those Images live in
+the gitignored `timerroot-port/`. `--publish` uploads the artifacts and then
+the `kernelsu.json` manifest that names them, so a phone never reads a manifest
+whose files are still missing. `--manifest-only` replaces just the manifest,
+for a change to its metadata (a manager's `versionName`, a label) that leaves
+the artifacts' bytes alone. The requirements are listed under "KernelSU pair
+per build" in [Porting a kernel](porting.md#kernelsu-pair-per-build).
 
 For a readable walkthrough of the whole process see
 [Porting a kernel](porting.md). Use [SKILL.md](../SKILL.md) for the F1-F16

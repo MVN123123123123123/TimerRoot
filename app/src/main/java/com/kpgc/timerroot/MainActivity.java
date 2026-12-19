@@ -214,6 +214,10 @@ public class MainActivity extends Activity {
 
     /** Root-dependent Settings action; disabled until a uid-0 path exists. */
     private MaterialButton installChannelButton;
+    /** Settings card text: which KernelSU target is chosen and staged. */
+    private TextView ksuTargetStatus;
+    /** Guards a target download already in flight. */
+    private boolean ksuDownloading;
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
@@ -735,12 +739,29 @@ public class MainActivity extends Activity {
                 v -> useAutoSamsungMode()));
         body.addView(spacer(12));
         body.addView(hintCard("Samsung mode is selected automatically on "
-                + "Samsung devices. It is pinned to the diabl0w/KernelSU "
-                + "Samsung build: the app bundles that ksud, clears the DEFEX "
-                + "creds hash and execs ksud through a KDP-safe mount. A "
-                + "different KernelSU manager is rejected. Turn it off to use "
-                + "the generic profile on a Samsung device, or on to try the "
-                + "Samsung chain elsewhere."));
+                + "Samsung devices. It clears the DEFEX creds hash and execs a"
+                + " KernelSU `ksud` through a KDP-safe mount. A different"
+                + " KernelSU manager is rejected. Turn it off to use the"
+                + " generic profile on a Samsung device, or on to try the"
+                + " Samsung chain elsewhere."));
+
+        addSection(body, "KernelSU manager");
+        LinearLayout ksuCard = paddedCard();
+        ksuTargetStatus = bodyText(ksuTargetSummary());
+        ksuCard.addView(ksuTargetStatus);
+        ksuCard.addView(spacer(12));
+        ksuCard.addView(buttonRow(
+                compactButton("Choose target", v -> showKsuTargetPicker()),
+                compactButton("Download pair", v -> downloadKsuPair())));
+        body.addView(ksuCard);
+        body.addView(spacer(12));
+        body.addView(hintCard("A Samsung KernelSU module only accepts the"
+                + " manager whose signing certificate it was built against,"
+                + " and both published managers share the app id"
+                + " me.weishu.kernelsu. Choose which one this phone runs; the"
+                + " app then downloads the ksud built for that manager and this"
+                + " exact kernel build. Nothing is guessed and nothing is"
+                + " bundled in the APK."));
 
         addSection(body, "Kernel profile");
         LinearLayout profileCard = paddedCard();
@@ -3072,10 +3093,11 @@ public class MainActivity extends Activity {
         String message;
         if (effectiveSamsungMode()) {
             message = "Runs the Samsung DEFEX/KDP chain once.\n\n"
-                    + "- Requires the diabl0w/KernelSU Samsung build\n"
+                    + "- Needs the KernelSU manager you selected, installed\n"
                     + "- Clears the child's DEFEX creds_fast_hash entry\n"
-                    + "- Moves the worker to u:r:init:s0 and late-loads the bundled"
-                    + " diabl0w/KernelSU ksud through a private logcat bind mount\n"
+                    + "- Moves the worker to u:r:init:s0 and late-loads the ksud"
+                    + " downloaded for this build through a private logcat bind"
+                    + " mount\n"
                     + "- SELinux is left to ksud's own restore\n"
                     + "- On a failed attempt the process is parked until you reboot\n"
                     + "- Do not use the device while it runs";
@@ -3088,9 +3110,34 @@ public class MainActivity extends Activity {
         new MaterialAlertDialogBuilder(this)
                 .setTitle("Get a root shell?")
                 .setMessage(message)
-                .setPositiveButton("Run", (d, w) -> runRoot())
+                .setPositiveButton("Run", (d, w) -> {
+                    if (effectiveSamsungMode()
+                            && requireKsuTarget(false)) {
+                        return;
+                    }
+                    runRoot();
+                })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    /**
+     * True when Samsung mode has no usable KernelSU target, after asking for
+     * one. Nothing in the Samsung chain can run without a ksud built for the
+     * installed manager, so every entry point passes through here instead of
+     * failing later with a module its manager cannot read.
+     *
+     * {@code quiet} skips the toast for background paths that already log.
+     */
+    private boolean requireKsuTarget(boolean quiet) {
+        if (KsuTargets.manager(AutoRoot.ksuManager(this)) != null) {
+            return false;
+        }
+        if (!quiet) {
+            addLog("Samsung mode needs a KernelSU manager target");
+            showKsuTargetPicker();
+        }
+        return true;
     }
 
     private void runRoot() {
@@ -3123,6 +3170,20 @@ public class MainActivity extends Activity {
                     if (problem != null) {
                         addLog(problem);
                         ui.post(() -> toast(problem));
+                        return;
+                    }
+                    /*
+                     * Every Samsung run late-loads a specific ksud, and a
+                     * fresh install or a manager change leaves none staged.
+                     * Fetch it here so "Get root shell" works without the
+                     * user knowing about the separate download action; a
+                     * failure is reported and the run does not start, because
+                     * the plant would otherwise reach ksud and find nothing.
+                     */
+                    String staged = ensureKsuStaged(service);
+                    if (staged != null) {
+                        addLog(staged);
+                        ui.post(() -> toast(staged));
                         return;
                     }
                 }
@@ -3478,6 +3539,188 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ------------------------------------------------------ KernelSU targets
+
+    /**
+     * The settings line for the KernelSU target.
+     *
+     * It names the chosen manager and, when the kernel can be matched to the
+     * published list, the build whose pair would be downloaded. Kept short: it
+     * sits in a card, not a paragraph.
+     */
+    private String ksuTargetSummary() {
+        KsuTargets.Manager manager =
+                KsuTargets.manager(AutoRoot.ksuManager(this));
+        String release = KsuDownloader.kernelRelease();
+        String build = release == null ? "unknown kernel" : release;
+        if (manager == null) {
+            return "No manager target chosen.\nThis kernel: " + build;
+        }
+        return "Target: " + manager.label + "\nThis kernel: " + build;
+    }
+
+    private void refreshKsuTargetStatus() {
+        if (ksuTargetStatus != null) {
+            ksuTargetStatus.setText(ksuTargetSummary());
+        }
+    }
+
+    /**
+     * The warning that has to sit between the user and a target choice.
+     *
+     * Picking the wrong family is not a soft failure: the module only accepts
+     * the manager certificate it was compiled against, so the phone would run
+     * a late-load that its manager cannot talk to. The dialog names both
+     * families and what each one installs, then the real choice is the next
+     * dialog - no target is ever preselected.
+     */
+    private void showKsuTargetPicker() {
+        String message = "A Samsung KernelSU module only works with the manager"
+                + " it was built for, and both managers use the same app id"
+                + " (me.weishu.kernelsu). Pick the one that is installed on"
+                + " this phone, or install one of them first.\n\n"
+                + "\u2022 KernelSU v3.2.5 - upstream KernelSU plus the Root My"
+                + " Galaxy Samsung (KDP/RKP/DEFEX) build. Manager version"
+                + " v3.2.5.\n\n"
+                + "\u2022 diabl0w/KernelSU samsung-v2.2 - the Samsung fork."
+                + " Manager version samsung-v2.2.\n\n"
+                + "The app then downloads the ksud built for that manager and"
+                + " this exact kernel. A mismatch shows up as a manager that"
+                + " never reports KernelSU as working.";
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Which KernelSU manager do you run?")
+                .setMessage(message)
+                .setPositiveButton("Choose", (d, w) -> showKsuTargetList())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** The actual choice: one row per published family, nothing preselected. */
+    private void showKsuTargetList() {
+        String[] labels = new String[KsuTargets.MANAGERS.size()];
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = KsuTargets.MANAGERS.get(i).describe();
+        }
+        final String current = AutoRoot.ksuManager(this);
+        int checked = -1;
+        for (int i = 0; i < labels.length; i++) {
+            if (KsuTargets.MANAGERS.get(i).id.equals(current)) {
+                checked = i;
+            }
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("KernelSU manager target")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    KsuTargets.Manager picked = KsuTargets.MANAGERS.get(which);
+                    d.dismiss();
+                    applyKsuTarget(picked);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void applyKsuTarget(KsuTargets.Manager manager) {
+        AutoRoot.setKsuManager(this, manager.id);
+        refreshKsuTargetStatus();
+        addLog("KernelSU target: " + manager.label);
+        String problem = AutoRoot.samsungManagerProblem(this);
+        if (problem != null) {
+            addLog(problem);
+            toast("Manager target saved. " + problem);
+        } else {
+            toast("KernelSU target saved - download the pair for this build");
+        }
+        /*
+         * The previous ksud is for the other manager family, so it must not be
+         * reused: the next run would late-load it into a module its manager
+         * cannot read. The staged file stays until a download replaces it,
+         * because deleting it here would break a run on the old target.
+         */
+    }
+
+    /**
+     * Downloads the manifest and the ksud for the chosen target and stages it
+     * in the shell service. Runs off the UI thread: the ksud is about 5 MB.
+     */
+    private void downloadKsuPair() {
+        KsuTargets.Manager manager =
+                KsuTargets.manager(AutoRoot.ksuManager(this));
+        if (manager == null) {
+            showKsuTargetPicker();
+            return;
+        }
+        if (ksuDownloading) {
+            toast("A KernelSU download is already running");
+            return;
+        }
+        if (!safePing()) {
+            pendingServiceAction = this::downloadKsuPair;
+            startShizukuThenConnect();
+            return;
+        }
+        if (safePermission() != 0) {
+            pendingServiceAction = this::downloadKsuPair;
+            requestShizukuPermission();
+            toast("Grant Shizuku access, then download again");
+            return;
+        }
+        if (service == null) {
+            pendingServiceAction = this::downloadKsuPair;
+            bindService();
+            toast("Connecting to Shizuku...");
+            return;
+        }
+        final IUserService svc = service;
+        ksuDownloading = true;
+        addLog("downloading the KernelSU pair for " + manager.label);
+        toast("Downloading KernelSU ksud...");
+        new Thread(() -> {
+            KsuDownloader.Result result;
+            try {
+                result = KsuDownloader.install(this, svc, manager.id);
+            } catch (Throwable t) {
+                result = new KsuDownloader.Result(false,
+                        "KernelSU download failed: " + t);
+            }
+            final KsuDownloader.Result done = result;
+            ui.post(() -> {
+                ksuDownloading = false;
+                addLog(done.message);
+                toast(done.message);
+                refreshKsuTargetStatus();
+                refreshDetails();
+            });
+        }, "ksu-download").start();
+    }
+
+    /**
+     * Makes sure the chosen target's ksud is staged, downloading it when it is
+     * not. Returns null when a run may proceed, or a user-facing reason it may
+     * not.
+     *
+     * Called on the worker thread of every Samsung run, so it may block on the
+     * network; `KsuDownloader.install` restages a cached copy without one when
+     * the staged hash already matches the manifest.
+     */
+    private String ensureKsuStaged(IUserService svc) {
+        KsuTargets.Manager manager =
+                KsuTargets.manager(AutoRoot.ksuManager(this));
+        if (manager == null) {
+            return "Samsung mode needs a KernelSU manager target - open"
+                    + " Settings, pick one and download it";
+        }
+        try {
+            KsuDownloader.Result result =
+                    KsuDownloader.install(this, svc, manager.id);
+            if (!result.ok) {
+                return result.message;
+            }
+            return null;
+        } catch (Throwable t) {
+            return "KernelSU ksud download failed: " + t;
+        }
+    }
+
     private void applySamsungMode(boolean enabled) {
         AutoRoot.setSamsungMode(this, enabled);
         applySamsungModeToService();
@@ -3494,7 +3737,7 @@ public class MainActivity extends Activity {
             String problem = AutoRoot.samsungManagerProblem(this);
             if (problem != null) {
                 addLog(problem);
-                toast("Samsung mode needs the diabl0w/KernelSU Samsung build");
+                toast(problem);
             }
             if (!AutoRoot.isSamsungDevice()) {
                 toast("Samsung mode needs a matching Samsung kernel profile");
@@ -4886,6 +5129,12 @@ public class MainActivity extends Activity {
                         ui.post(() -> toast(problem));
                         return;
                     }
+                    String staged = ensureKsuStaged(service);
+                    if (staged != null) {
+                        addLog(staged);
+                        ui.post(() -> toast(staged));
+                        return;
+                    }
                 }
                 service.setSamsungMode(samsung);
 
@@ -5021,6 +5270,9 @@ public class MainActivity extends Activity {
     }
 
     private void confirmAutoRootNow() {
+        if (effectiveSamsungMode() && requireKsuTarget(false)) {
+            return;
+        }
         new MaterialAlertDialogBuilder(this)
                 .setTitle("Run auto-root now?")
                 .setMessage("Runs the boot sequence immediately: start Shizuku, bind "

@@ -938,12 +938,49 @@ Samsung profiles live in `conf/samsung/` and need a few extra fields:
   numeric release but differ in the firmware suffix and every address;
 - `defex_creds_hash` (from kallsyms) lets the chain clear Samsung's per-pid
   credential table; the loader refuses a Samsung profile without it;
-- `samsung_package` pins the manager to the `samsung-v*` KernelSU build.
+- `samsung_package` pins the manager package (`me.weishu.kernelsu`); the
+  loader refuses Samsung mode with any other package. Which KernelSU family
+  the pair is built for is the user's choice in the app, not a conf field.
 
 Generate these with `derive_conf.py --samsung`; use `--device-model` and
 `--android-release` for models whose numeric banner is shared. For BTF-less
 legacy Images, `--inspect-samsung` reports the same DEFEX/site/symbol evidence
 without writing an unsafe partial profile.
+
+### KernelSU pair per build
+
+The Samsung chain late-loads a KernelSU `ksud` whose embedded module is built
+for one exact `vermagic` and for one manager certificate: `EXPECTED_SIZE`/
+`EXPECTED_HASH` in `kernel/manager/apk_sign.c` are compiled in, and both
+published families use the package `me.weishu.kernelsu`. Nothing ships in the
+APK; `scripts/ksu_build.py` builds the pairs and publishes them (manifest
+`kernelsu.json` plus `ksud-*` and `kernelsu-*.ko`) to the release tag.
+
+- `--manager upstream` is KernelSU v3.2.5 plus
+  `scripts/patches/KernelSU-v3.2.5-samsung-kdp-rkp-defex.patch` (KDP/DEFEX
+  credential handling, RKP-safe hook install, sucompat kprobes) and
+  `scripts/patches/KernelSU-v3.2.5-android17-6.18.patch` (the 6.18 `policydb`
+  config fixup and `__init`/`__exit` section annotations).
+- `--manager samsung` is diabl0w/KernelSU `samsung-v2.2` unpatched; its tree
+  already carries both.
+- The module release is written into `include/generated/utsrelease.h` and
+  `include/config/kernel.release` directly and both are touched to
+  `2031-01-01`; the source `Makefile` is never edited.
+- `KSU_GIT_VERSION_VALID=1 KSU_GIT_VERSION=<commits>` overrides the version:
+  a shallow or foreign checkout otherwise reports `0.0.0`, and the diabl0w
+  no-git branch hardcodes `-DKSU_VERSION=16`.
+- The module is stripped, `.BTF` is removed, and every undefined symbol is
+  checked against the target's kallsyms-reconstructed ELF (`vmlinux-to-elf`)
+  before publishing. That audit needs the factory `Image` in
+  `timerroot-port/samsung/<device>/`, which is gitignored, so builds run on a
+  workstation and not in CI.
+- After the module changes, `ksud` must be rebuilt too: it embeds
+  `<kmi>_kernelsu.ko` via `rust-embed` and `late-load` loads only that copy.
+- Artifact names are `<model>-<banner>-<manager>`; profiles that share a
+  banner share one file. A conf without `device_model` takes the model from
+  the factory `metadata.json` instead of publishing an `unknown-*` name.
+- `--prune` deletes published `ksud-*`/`kernelsu-*.ko` assets the new manifest
+  no longer names, which is what removes a stale name after a rename.
 
 The endgame is a five-plant chain: DEFEX hash → fake cred → SELinux state →
 uid/euid repair → init-domain switch. Misses are expected and must be

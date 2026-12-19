@@ -4015,3 +4015,82 @@ the shared conf unchanged at `0x14c0`:
 
 The old binary on the same boot reproduces the field failure exactly
 (`task_recs=0`), so the leak gate is measuring the change and not the boot.
+
+---
+
+## Pixel 8 Pro (husky) Android 17 beta `DP21.261120.006` — `6.1.176-android14-11-g8bc4db3e2da0-ab16799669`
+
+First 6.1.176 build in the tree. Factory zip
+`https://dl.google.com/developers/android/daifuku/images/factory/husky_beta-dp21.261120.006-factory-0ac4da69.zip`;
+`boot.img`, `kernel_16k`, `vendor_boot.img`, `init_boot.img` and `dtbo.img`
+pulled by HTTP range, `boot.img`'s LZ4 kernel unwrapped to `Image`. Two
+profiles: `conf/6.1.176-android14-11-g8bc4db3e2da0-ab16799669.conf` (4K) and
+`conf/6.1.176-android14-11-g8bc4db3e2da0-ab16799669-16k.conf` (16K).
+
+- **F1** `begin_new_exec` at `0xffffffc0083a7f88` (4K) / `0xffffc000083a7d38`
+  (16K): `exec_mmap` (+0x3a8) → `posix_cpu_timers_exit` (+0x3e8) →
+  `exit_itimers` (+0x3f8). Dequeue runs after the new mm is installed.
+  **Vulnerable.**
+- **F2** artifacts:
+
+  | file | sha256 |
+  |---|---|
+  | `boot.img` | `849c46b226a69017874eafecc69e6ad4a9b58a406ffac81126736ff5a3488e69` |
+  | `Image` | `5646a3d7477f3c50d8cfdd3cde562bfaf75006e1d09f8a99998483a1599938b6` (35,777,024 B) |
+  | `Image-16k` | `440530167c61b6e7f3e1ac1e55deeb98cf59cc9c4c5a770f8a5d51732837a27d` (36,686,336 B) |
+  | `kernel_16k` | `0b3720f5b074f24f080dfd76f8314536a5074e0494a1f9ee34889597a81a01ab` |
+  | `vendor_boot.img` | `d143435ee0302197d5afe2be1718dd21f3c1c43d562778012bc6d975b4130c7a` |
+  | `init_boot.img` | `0f85d257379f946ffd9c48bf37e33d026d56eed25305d2303a5643164bcb8715` |
+  | `dtbo.img` | `187764c73eb9b03f7cbf05a82480909139d541ca8f23dfb81830e5f980cdbf68` |
+
+  `vmlinux-to-elf`: 99,481 symbols (4K) / 106,571 (16K). `.BTF` carved at
+  `0x16808c0` (5,677,278 B) / `0x16f4340` (5,676,406 B), 10,362 structs.
+  Embedded config: `CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y`,
+  `CONFIG_ARM64_4K_PAGES=y` / `_16K_PAGES=y`,
+  `CONFIG_GKI_DYNAMIC_TASK_STRUCT_SIZE=y`,
+  `CONFIG_GKI_TASK_STRUCT_VENDOR_SIZE_MAX=1024`,
+  `CONFIG_SECURITY_SAFESETID=y`, `CONFIG_SECURITY_LANDLOCK` not set.
+  `vendor_boot` sets `android_arch_task_struct_size=784`.
+- **F3** call sites, confirmed by disassembly:
+  - 4K `timer_site = 0xffffffc008193564` (`do_timer_create` `bl
+    kmem_cache_alloc` at `0xffffffc008193560`, `x0 =
+    [0xffffffc00a2510a0]` = `posix_timers_cache`; `init_posix_timers`
+    `mov w1, #0x108`), `copy_process_low21 = 0xaba90` (`dup_task_struct`
+    `bl kmem_cache_alloc_node` at `0xffffffc0080aba8c`, `x0 =
+    task_struct_cachep`).
+  - 16K `timer_site = 0xffffc00008193670` (`bl` at `…9366c`, cache
+    `0xffffc0000a33e0a0`), `copy_process_low21 = 0xaba00` (`bl` at
+    `0xffffc000080ab9fc`, cache `0xffffc0000a315a10`).
+- **F4** geometry: 6.1 family — `timer_alloc 0x108`, `timer_node_off 0x78`,
+  `cred_req 0xb0` (`cred_init` `mov w1, #0xb0`) → `cred_alloc 0xc0`, 4-byte
+  `usage` (`uid 0x4`, `euid 0x14`, caps `0x28`, security `0x78`, user `0x80`,
+  user_ns `0x88`, ucounts `0x90`, group `0x98`), `sizeof(task_struct) 0x12c0`
+  with `cred 0x838`, `alloc_req_off 0x10`, `fullcap 0x1ffffffffff`.
+  `task_alloc_bytes` written as the factory `0x12c0` (matching the other 6.1
+  Pixel confs; the phone's 784-byte extension → 0x15d0 is covered by the
+  scan's `+0x310` arm and runtime slabinfo size).
+- **F5** symbols (4K): `selinux_state 0xffffffc00a27d848` (preceded by
+  `avc_latest_notif_update.notif_lock` at `-8`, BTF `enforcing` at bit 0),
+  `panic_on_warn 0xffffffc00a02ac0c`, `root_user 0xffffffc00a0506c0`,
+  `init_user_ns 0xffffffc00a050430`, `init_ucounts 0xffffffc00a051f48`,
+  `init_groups 0xffffffc00a0519e0`. 16K: `0xffffc0000a373858`,
+  `0xffffc0000a100c0c`, `0xffffc0000a1296c0`, `0xffffc0000a129430`,
+  `0xffffc0000a12af48`, `0xffffc0000a12a9e0`. LSM registry
+  `capability, selinux, safesetid, integrity`; only selinux contributes a
+  cred blob → `selinux_blob_off = 0x0`.
+- **F6** `validate_conf.py`: 0 errors on both (6/6 symbols, both call sites,
+  `alloc_req_off 0x10` matches BTF); `--selfcheck`: 0 failures on both;
+  `target` prints the profile; the 4K and 16K confs each refuse the other
+  Image's page size/release; `tools/selftest/run.sh` passes.
+- **F7–F11** QEMU against the factory Images, uid 2000, all gates first
+  attempt (`timerroot-port/work/qemu/logs/mass-dp21-husky.json`):
+
+  | profile | slabinfo | F8 ids | F9 | F10 | F11 |
+  |---|---|---|---|---|---|
+  | 4K | order 1, obj 264, 31/slab; task 4800, order 3 | a=263 f=261 n=1029 | recs=4096 kept=4096 | 512/512 | `resuid=0/0/2000` |
+  | 16K | order 0, obj 264, 62/slab; task 4800, order 3 | a=263 f=261 n=1027 | recs=4096 kept=4096 | 512/512 | `resuid=0/0/2000` |
+
+  Transcripts `6.1.176-…ab16799669.f11-pass.log` and `…-16k.f11-pass.log` show
+  `runhigh: uid=2000 euid=2000 gid=2000`, `slab geometry confirmed by
+  slabinfo`, `pcp reclaim go`, `child report uid=0 euid=0 … resuid=0/0/2000`
+  and `ROOT_SHELL_OK`. F12–F16 need the device.

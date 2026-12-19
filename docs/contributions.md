@@ -15,8 +15,8 @@ were re-derived here.
 | [V4bel/InfinityCore](https://github.com/V4bel/InfinityCore) | — | Public vulnerability discovery and analysis of CVE-2026-98260. |
 | [RikkaApps/Shizuku](https://github.com/RikkaApps/Shizuku) | Apache-2.0 | The shell-domain execution environment the exploit runs in. |
 | [RikkaApps/Shizuku-API](https://github.com/RikkaApps/Shizuku-API) | Apache-2.0 | The user-service AIDL, provider and client API used by the app. |
-| [tiann/KernelSU](https://github.com/tiann/KernelSU) | GPL-2.0 | Generic KernelSU late-load path. |
-| [diabl0w/KernelSU](https://github.com/diabl0w/KernelSU) | GPL-2.0 | The pinned Samsung build (`samsung-v*`) used by Samsung mode and its bundled `ksud`. |
+| [tiann/KernelSU](https://github.com/tiann/KernelSU) | GPL-2.0 | Generic KernelSU late-load path, and the upstream manager the Samsung v3.2.5 target builds from. |
+| [diabl0w/KernelSU](https://github.com/diabl0w/KernelSU) | GPL-2.0 | The Samsung `ksud`/module source (`samsung-v*`). Samsung mode pairs with either this or the patched upstream build, whichever manager the user picks. |
 | [rifsxd/KernelSU-Next](https://github.com/rifsxd/KernelSU-Next) | GPL-2.0 | Supported generic late-load manager. |
 | [SukiSU-Ultra/SukiSU-Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra) | GPL-2.0 | Supported generic late-load manager. |
 | [rikumi/TimerRoot](https://github.com/rikumi/TimerRoot) | — | The HOCON conf-driven profile mechanism, runtime conf selection (release, page size and dirty-device identity checks), and the vendor profiles under `conf/` that were ported from it. |

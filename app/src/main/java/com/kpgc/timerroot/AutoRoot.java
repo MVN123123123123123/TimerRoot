@@ -226,13 +226,37 @@ final class AutoRoot {
         edit.apply();
     }
 
-    /** Samsung mode's required manager (diabl0w/KernelSU Samsung build). */
-    static final String SAMSUNG_MANAGER_PACKAGE = "me.weishu.kernelsu";
     /**
-     * diabl0w/KernelSU keeps the upstream package name, so its Samsung build
-     * is identified by the manager versionName prefix (samsung-v2.x).
+     * The KernelSU manager family the user picked for the Samsung chain.
+     *
+     * The Samsung module only accepts the manager APK whose signing
+     * certificate it was compiled against, and both published families share
+     * the package `me.weishu.kernelsu`. The app therefore never guesses: the
+     * choice is stored device-protected (the boot path reads it before the
+     * first unlock) and the download and every run use it.
+     *
+     * Null means "no choice yet", which Samsung mode treats as a blocker.
      */
-    static final String SAMSUNG_MANAGER_VERSION_PREFIX = "samsung-";
+    static final String KEY_KSU_MANAGER = "ksu_manager";
+
+    static String ksuManager(Context context) {
+        String id = prefs(context).getString(KEY_KSU_MANAGER, null);
+        return id == null || id.isEmpty() ? null : id;
+    }
+
+    static void setKsuManager(Context context, String id) {
+        android.content.SharedPreferences.Editor edit = prefs(context).edit();
+        if (id == null || id.isEmpty()) {
+            edit.remove(KEY_KSU_MANAGER);
+        } else {
+            edit.putString(KEY_KSU_MANAGER, id);
+        }
+        // commit(): the boot receiver may read this in another process.
+        edit.commit();
+    }
+
+    /** Samsung mode's manager package (both families use it). */
+    static final String SAMSUNG_MANAGER_PACKAGE = "me.weishu.kernelsu";
     /** Other KernelSU forks that must not be used for the Samsung chain. */
     private static final String[] OTHER_KSU_MANAGERS = {
             "me.weishu.kernelsu.pr", "com.rifsxd.ksunext", "com.sukisu.ultra",
@@ -240,15 +264,22 @@ final class AutoRoot {
     };
 
     /**
-     * Returns null when the pinned diabl0w/KernelSU Samsung manager is
-     * installed, or a user-facing reason why Samsung mode cannot run.
+     * Returns null when the manager matching the user's target is installed,
+     * or a user-facing reason why Samsung mode cannot run.
      *
-     * The bundled ksud and its embedded module come from that release, so a
-     * different KernelSU variant (or the upstream manager, which shares the
-     * package name but not the samsung-v version) is rejected rather than
-     * late-loaded into a mismatched module.
+     * The downloaded ksud embeds a module compiled against one manager
+     * certificate, so a different KernelSU variant - including the other
+     * published family, which shares the package name - is rejected rather
+     * than late-loaded into a module its manager cannot read.
      */
     static String samsungManagerProblem(Context context) {
+        KsuTargets.Manager target = KsuTargets.manager(ksuManager(context));
+        if (target == null) {
+            return "Samsung mode needs a KernelSU manager target. Open KernelSU"
+                    + " settings and pick which manager this phone runs"
+                    + " (KernelSU v3.2.5 or diabl0w's Samsung build), then"
+                    + " download it for this build";
+        }
         PackageManager pm = context.getPackageManager();
         PackageInfo required = null;
         try {
@@ -258,30 +289,27 @@ final class AutoRoot {
         if (required == null) {
             String other = installedOtherManager(pm);
             if (other != null) {
-                return "Samsung mode is pinned to diabl0w/KernelSU ("
-                        + SAMSUNG_MANAGER_PACKAGE + ", manager version"
-                        + " samsung-v*), but " + other + " is installed"
-                        + " instead. Uninstall it and install"
-                        + " github.com/diabl0w/KernelSU";
+                return "Samsung mode is set to " + target.label + " ("
+                        + SAMSUNG_MANAGER_PACKAGE + "), but " + other
+                        + " is installed instead. Uninstall it and install"
+                        + " the selected manager";
             }
-            return "Samsung mode is pinned to the diabl0w/KernelSU Samsung"
-                    + " build (" + SAMSUNG_MANAGER_PACKAGE + ", manager"
-                    + " version samsung-v*). Install github.com/diabl0w/KernelSU"
-                    + " first";
+            return "Samsung mode is set to " + target.label + " ("
+                    + SAMSUNG_MANAGER_PACKAGE + "). Install that KernelSU"
+                    + " manager first";
         }
         String version = required.versionName;
-        if (version == null
-                || !version.startsWith(SAMSUNG_MANAGER_VERSION_PREFIX)) {
-            return "Samsung mode is pinned to the diabl0w/KernelSU Samsung"
-                    + " build, but the installed " + SAMSUNG_MANAGER_PACKAGE
+        if (!target.accepts(version)) {
+            return "Samsung mode is set to " + target.label
+                    + ", but the installed " + SAMSUNG_MANAGER_PACKAGE
                     + " reports version "
                     + (version == null ? "unknown" : version)
-                    + ". Uninstall it and install github.com/diabl0w/KernelSU"
-                    + " (manager version samsung-v*)";
+                    + ". Install the manager you selected, or pick the other"
+                    + " target in KernelSU settings";
         }
         String other = installedOtherManager(pm);
         if (other != null) {
-            return "Samsung mode must use only diabl0w/KernelSU, but "
+            return "Samsung mode must use only one KernelSU manager, but "
                     + other + " is also installed. Uninstall the other"
                     + " KernelSU manager and retry";
         }
@@ -797,8 +825,10 @@ final class AutoRoot {
                  * auto-root iteration can write into the latest timer debug
                  * log; 13 -> 14 added installForce(), which makes the plain
                  * install() keep a newer downloaded binary; 14 -> 15 added
-                 * readLogFile(), which hands the log bundle its files.
+                 * readLogFile(), which hands the log bundle its files;
+                 * 15 -> 16 added stageKsud()/ksudInfo(), which replaced the
+                 * ksud the APK used to bundle.
                  */
-                .version(15);
+                .version(16);
     }
 }

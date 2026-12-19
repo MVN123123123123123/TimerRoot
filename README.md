@@ -33,8 +33,9 @@ What it does:
   shell open;
 - late-loads KernelSU, KernelSU-Next, SukiSU Ultra or ReSukiSU (now BakaSU), ending in
   `SELinux: Permissive` and `su` in `u:r:ksu:s0`;
-- supports Samsung devices with a separate DEFEX/KDP chain pinned to the
-  diabl0w/KernelSU Samsung build;
+- supports Samsung devices with a separate DEFEX/KDP chain. It downloads a
+  KernelSU `ksud` built for that exact kernel and for the manager family you
+  pick in the app (upstream KernelSU v3.2.5 or diabl0w/KernelSU);
 - can re-run the whole chain automatically on every real boot through a localhost ADB channel;
 - shows an optional boot status screen over the lock screen;
 - checks GitHub for newer builds without installing anything by itself.

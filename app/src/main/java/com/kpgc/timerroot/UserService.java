@@ -100,8 +100,15 @@ public class UserService extends IUserService.Stub {
      * stage rather than "import successfully" and then fail to push.
      */
     static final int MAX_CONF_BYTES = 16384;
-    /** Staged diabl0w/KernelSU ksud bundled in the APK for the Samsung chain. */
-    private static final String SAMSUNG_ASSET = "assets/samsung/libksud.so";
+    /**
+     * Staged KernelSU late-load binary for the Samsung chain.
+     *
+     * It is a release asset built for this kernel and manager family, not an
+     * APK asset: the module only accepts the manager whose signing certificate
+     * it was compiled against, so each pair ships together. The app downloads
+     * it after the user picks a manager target and hands it over through
+     * {@link #stageKsud}.
+     */
     private static final String WORK_DIR = "/data/local/tmp/w";
     private static final String KSUD = WORK_DIR + "/ksud";
     /** ksud path of the last stage, written by the stage script itself. */
@@ -152,7 +159,6 @@ public class UserService extends IUserService.Stub {
      * into the debug log by captureDebugLog() after it truncates the file.
      */
     private static volatile String pendingOverrideNote;
-    private static android.content.Context serviceContext;
 
     private Process rootProcess;
     private BufferedWriter rootInput;
@@ -179,10 +185,6 @@ public class UserService extends IUserService.Stub {
     private volatile boolean binaryProbeError;
 
     public UserService() {
-    }
-
-    public UserService(android.content.Context context) {
-        serviceContext = context;
     }
 
     @Override
@@ -456,17 +458,14 @@ public class UserService extends IUserService.Stub {
     private String install(String apk, boolean force) {
         try {
             int confCount;
-            boolean ksudStaged;
             try (ZipFile zf = new ZipFile(apk)) {
                 ZipEntry entry = zf.getEntry("assets/timer");
                 if (entry == null) {
                     // Still publish the confs: the download path installs
                     // the binary separately through installFd().
                     confCount = extractConfs(zf);
-                    ksudStaged = extractSamsungKsud(zf);
                     return "assets/timer not found in " + apk
-                            + " (installed " + confCount + " confs"
-                            + (ksudStaged ? ", staged Samsung ksud" : "") + ")";
+                            + " (installed " + confCount + " confs)";
                 }
                 /*
                  * A binary that is already installed may be the newer
@@ -482,9 +481,7 @@ public class UserService extends IUserService.Stub {
                     // Refreshing the profiles is still useful: a new APK may
                     // carry profiles the installed binary never saw.
                     confCount = extractConfs(zf);
-                    ksudStaged = extractSamsungKsud(zf);
                     return "installed " + confCount + " confs"
-                            + (ksudStaged ? ", staged Samsung ksud" : "")
                             + "; kept the installed timer ("
                             + new File(BIN).length() + " bytes) instead of"
                             + " the bundled copy (uid=" + Os.getuid() + ")";
@@ -521,14 +518,9 @@ public class UserService extends IUserService.Stub {
                 // flat conf would otherwise keep matching by release alone
                 // and bypass the dirty/ identity checks.
                 confCount = extractConfs(zf);
-                // The Samsung endgame uses the bundled diabl0w/KernelSU
-                // ksud instead of the installed manager's library; stage it
-                // on every install so an APK update refreshes it.
-                ksudStaged = extractSamsungKsud(zf);
             }
             return "installed " + new File(BIN).length() + " bytes, " + confCount
-                    + " confs" + (ksudStaged ? ", staged Samsung ksud" : "")
-                    + " (uid=" + Os.getuid() + ")";
+                    + " confs (uid=" + Os.getuid() + ")";
         } catch (Throwable t) {
             return "install failed: " + t;
         }
@@ -572,65 +564,84 @@ public class UserService extends IUserService.Stub {
     }
 
     /**
-     * Stages the bundled diabl0w/KernelSU ksud for the Samsung chain:
-     * {@code /data/local/tmp/w/ksud} is both the bind-mount source the
-     * exploit overlays on /system/bin/logcat and the binary late-load runs.
+     * Stages a ksud binary the app downloaded and validated.
      *
-     * The APK asset is 6.1 MB; missing it only disables Samsung mode, so a
-     * failure here must not fail the generic install.
+     * `/data/local/tmp/w/ksud` is both the bind-mount source the exploit
+     * overlays on /system/bin/logcat and the binary late-load runs, so it has
+     * to be executable and complete before the plant starts. The app owns the
+     * download (its cache is private to its uid), so the bytes arrive over the
+     * binder.
+     *
+     * The write goes through a `.new` file that is renamed into place: a
+     * parked exploit may still be executing the old copy, and writing in place
+     * would fail with ETXTBSY.
      */
-    private static boolean extractSamsungKsud(ZipFile zf) {
-        ZipEntry entry = zf.getEntry(SAMSUNG_ASSET);
-        if (entry == null) {
-            return false;
+    @Override
+    public String stageKsud(android.os.ParcelFileDescriptor fd) {
+        if (fd == null) {
+            return "ksud stage failed: no data";
         }
+        File dir = new File(WORK_DIR);
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            return "ksud stage failed: cannot create " + WORK_DIR;
+        }
+        File tmp = new File(KSUD + ".new");
         try {
-            File dir = new File(WORK_DIR);
-            if (!dir.isDirectory() && !dir.mkdirs()) {
-                Log.w(TAG, "cannot create " + WORK_DIR);
-                return false;
+            long total = 0;
+            byte[] magic = new byte[4];
+            int magicRead = 0;
+            try (InputStream in = new android.os.ParcelFileDescriptor
+                    .AutoCloseInputStream(fd);
+                 FileOutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    if (magicRead < 4) {
+                        int copy = Math.min(4 - magicRead, n);
+                        System.arraycopy(buf, 0, magic, magicRead, copy);
+                        magicRead += copy;
+                    }
+                    total += n;
+                    if (total > KsuTargets.MAX_KSUD_BYTES) {
+                        throw new IOException("ksud is too large");
+                    }
+                    out.write(buf, 0, n);
+                }
             }
-            // Rename over the old copy: a parked exploit may still be
-            // executing it, and writing in place would fail with ETXTBSY.
-            copyAsset(zf, entry, KSUD);
-            Log.i(TAG, "staged Samsung ksud at " + KSUD);
-            return true;
+            if (total == 0) {
+                throw new IOException("ksud is empty");
+            }
+            if (magicRead < 4 || magic[0] != 0x7f || magic[1] != 'E'
+                    || magic[2] != 'L' || magic[3] != 'F') {
+                throw new IOException("ksud is not an ELF binary");
+            }
+            Os.chmod(tmp.getAbsolutePath(), 0755);
+            Os.rename(tmp.getAbsolutePath(), KSUD);
+            Log.i(TAG, "staged ksud at " + KSUD + " (" + total + " bytes)");
+            return "ksud staged " + total + " bytes, sha256 "
+                    + sha256Hex(new File(KSUD)) + " (uid=" + Os.getuid() + ")";
         } catch (Throwable t) {
-            Log.w(TAG, "Samsung ksud staging failed: " + t);
-            return false;
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            Log.w(TAG, "ksud staging failed: " + t);
+            return "ksud stage failed: " + t;
         }
     }
 
-    private static void copyAsset(ZipFile zf, ZipEntry entry, String dest)
-            throws Exception {
-        File tmp = new File(dest + ".new");
-        try (InputStream in = zf.getInputStream(entry);
-             FileOutputStream out = new FileOutputStream(tmp)) {
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                out.write(buf, 0, n);
-            }
+    /** The staged ksud's identity, so the app can skip an unchanged download. */
+    @Override
+    public String ksudInfo() {
+        File file = new File(KSUD);
+        if (!file.isFile()) {
+            return "present=false\n";
         }
-        Os.chmod(tmp.getAbsolutePath(), 0755);
-        Os.rename(tmp.getAbsolutePath(), dest);
+        return "present=true\nbytes=" + file.length() + "\nsha256="
+                + sha256Hex(file) + "\n";
     }
 
-    /** True when the ksud copy is present; re-stages from the APK if not. */
+    /** True when the ksud copy is present; the app stages it again if not. */
     private boolean ensureSamsungKsud() {
-        if (new File(KSUD).isFile()) {
-            return true;
-        }
-        android.content.Context context = serviceContext;
-        if (context == null) {
-            return false;
-        }
-        try (ZipFile zf = new ZipFile(context.getPackageCodePath())) {
-            return extractSamsungKsud(zf);
-        } catch (Throwable t) {
-            Log.w(TAG, "cannot re-stage Samsung ksud: " + t);
-            return false;
-        }
+        return new File(KSUD).isFile();
     }
 
     private static void deleteRecursively(File f) {
@@ -1866,7 +1877,7 @@ public class UserService extends IUserService.Stub {
     /**
      * Samsung chain.  There is no generic shell-domain stage: `fake` plants
      * the fake full-capability cred, clears the DEFEX bucket, leaves SELinux
-     * permissive, and execs the bundled ksud late-load through the KDP-safe
+     * permissive, and execs the staged ksud late-load through the KDP-safe
      * logcat bind mount.  Success is the module handing out u:r:ksu:s0.
      *
      * The exploit parks after success, so the process must stay alive: never
@@ -1882,8 +1893,9 @@ public class UserService extends IUserService.Stub {
                     + " wait for it to finish or reboot";
         }
         if (!ensureSamsungKsud()) {
-            return "root shell failed\nSamsung ksud is missing - press"
-                    + " \"Download exploit\" (or Prepare) to stage it again";
+            return "root shell failed\nNo KernelSU ksud is staged - open"
+                    + " KernelSU settings and pick a manager target, then"
+                    + " download for this build";
         }
         try {
             ProcessBuilder pb = new ProcessBuilder(
@@ -2050,11 +2062,11 @@ public class UserService extends IUserService.Stub {
         String seccomp = execOut("grep -m1 Seccomp /proc/self/status | awk '{print $2}'");
         String ksud = "not loaded";
         if (samsungMode()) {
-            // The Samsung chain uses the bundled ksud and does not print the
-            // manager-discovery "version=ksud..." line the generic log has.
+            // The Samsung chain loads the ksud the app staged for this build,
+            // and does not print the generic log's manager-discovery line.
             if (execOutTimeout("grep -m1 '^kernelsu ' /proc/modules", 3000)
                     .contains("kernelsu")) {
-                ksud = "bundled diabl0w/KernelSU ksud";
+                ksud = "staged KernelSU ksud (late-load)";
             }
         } else {
             Matcher m = Pattern.compile("version=(ksud[^\\n]*)").matcher(readLog());

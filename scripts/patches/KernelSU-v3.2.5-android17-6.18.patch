@@ -1,0 +1,52 @@
+diff --git a/kernel/hook/syscall_hook_manager.c b/kernel/hook/syscall_hook_manager.c
+index 537f9d32..d7cf0412 100644
+--- a/kernel/hook/syscall_hook_manager.c
++++ b/kernel/hook/syscall_hook_manager.c
+@@ -176,7 +176,7 @@ static struct kprobe samsung_sucompat_faccessat2_kprobe = {
+     .pre_handler = samsung_sucompat_faccessat2_pre_handler,
+ };
+ 
+-static int samsung_sucompat_hook_init(void)
++static int __init samsung_sucompat_hook_init(void)
+ {
+     int ret;
+ 
+@@ -295,7 +295,7 @@ static struct kretprobe setresuid_kretprobe = {
+     .data_size = sizeof(uid_t),
+ };
+ 
+-static int samsung_setresuid_hook_init(void)
++static int __init samsung_setresuid_hook_init(void)
+ {
+     int ret = register_kretprobe(&setresuid_kretprobe);
+ 
+@@ -310,7 +310,7 @@ static int samsung_setresuid_hook_init(void)
+     return 0;
+ }
+ 
+-static void samsung_setresuid_hook_exit(void)
++static void __exit samsung_setresuid_hook_exit(void)
+ {
+     if (!setresuid_kretprobe_registered)
+         return;
+diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
+index 6bd3df18..006c511b 100644
+--- a/kernel/selinux/sepolicy.c
++++ b/kernel/selinux/sepolicy.c
+@@ -898,6 +898,8 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+         goto out_free_data;
+     }
+ 
++    // https://android.googlesource.com/kernel/common/+/35a7845718734ae638b85b420534cb859498dab6%5E%21
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
+     // https://android-review.googlesource.com/c/kernel/common/+/3009995/11/security/selinux/ss/policydb.c
+     // fixup config
+     // 4*2+8+4
+@@ -915,6 +917,7 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+         }
+         pr_info("new config: %u\n", *config_ptr);
+     }
++#endif
+ 
+     new_pol = kmemdup(old_pol, sizeof(*old_pol), GFP_KERNEL);
+     if (!new_pol) {

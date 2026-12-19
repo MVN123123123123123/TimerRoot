@@ -221,6 +221,8 @@ BootReceiver (directBootAware)
        │     (a downloaded /data/local/tmp/timer is kept)
        ├─ `timer target` must print `target=lynx` before running anything
        ├─ once per boot: `timer shell` (root shell held by the app)
+       ├─ Samsung mode only: stage the released `ksud` for this kernel and
+       │     the manager target picked in Settings (downloaded, hash-checked)
        ├─ then `timer fake`, replanted up to 3x
        │     (fake cred -> ksud late-load -> `KSU_LOADED`, SELinux off)
        ├─ `su -c id` must report `u:r:ksu:s0`, then `keepPermissive()`

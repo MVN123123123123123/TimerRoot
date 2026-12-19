@@ -28,6 +28,7 @@ on:
       - build.gradle
       - settings.gradle
       - gradle.properties
+      - scripts/**
       - .github/workflows/beta-timer.yml
   workflow_dispatch:
 
@@ -185,6 +186,19 @@ jobs:
           sed -i 's/RELEASE_TAG = "latest"/RELEASE_TAG = "beta"/' "$f"
           grep -q 'RELEASE_TAG = "beta"' "$f"
           ! grep -q 'RELEASE_TAG = "latest"' "$f"
+
+      # The per-device KernelSU artifacts are published by scripts/ksu_build.py
+      # under the same tag as the rest of the release, so the beta APK must
+      # read the beta manifest. Without this a beta install would pair itself
+      # with the stable ksud and quietly run the stable channel.
+      - name: Point KernelSU downloads at the beta release
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=app/src/main/java/com/kpgc/timerroot/KsuTargets.java
+          sed -i 's#/releases/download/bingchiling"#/releases/download/beta"#' "$f"
+          grep -q '/releases/download/beta' "$f"
+          ! grep -q '/releases/download/bingchiling' "$f"
 
       # This channel force-refreshes the rolling beta binary on every run, so
       # the stable-only binary reminder must stay off: it would compare the

@@ -17,8 +17,9 @@
     <queries>
         <!-- Only used to locate Shizuku's starter binary for the boot path. -->
         <package android:name="moe.shizuku.privileged.api" />
-        <!-- Samsung mode is pinned to diabl0w/KernelSU; the others are
-             detected so the app can reject a mismatched manager. -->
+        <!-- Samsung mode pairs with either published KernelSU family, both of
+             which use me.weishu.kernelsu. The others are detected so the app
+             can reject a mismatched manager before a late-load. -->
         <package android:name="me.weishu.kernelsu" />
         <package android:name="me.weishu.kernelsu.pr" />
         <package android:name="com.rifsxd.ksunext" />

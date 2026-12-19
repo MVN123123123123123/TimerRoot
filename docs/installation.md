@@ -24,9 +24,12 @@ coverage see [Supported devices](supported-devices.md).
     [KernelSU-Next](https://github.com/rifsxd/KernelSU-Next),
     [SukiSU Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra) or
     [BakaSU](https://github.com/Baka-SU/BakaSU) (formerly ReSukiSU).Others not guaranteed to work.
-  - Samsung mode: the [diabl0w/KernelSU](https://github.com/diabl0w/KernelSU)
-    Samsung build only (manager version starts with `samsung-v`). Other
-    managers are rejected.
+  - Samsung mode: the official [KernelSU](https://github.com/tiann/KernelSU)
+    v3.2.5 manager, or the [diabl0w/KernelSU](https://github.com/diabl0w/KernelSU)
+    Samsung build (`samsung-v2.2`), whichever you pick under
+    **Settings -> KernelSU manager**. The app downloads the matching `ksud` for
+    your build; a manager from the other family, KernelSU-Next, SukiSU Ultra or
+    BakaSU is rejected.
 - **A settled device.** Wait **2-3 minutes after the first login following a
   boot** before running the exploit. Startup work competes for RAM, swap and
   CPU, and that shrinks the race window the exploit depends on. also clean up the device's background apps n service b4 attempting a AFU root.
@@ -240,7 +243,7 @@ The status card is derived from `su -c id` and the Shizuku binder:
   Samsung mode runs the DEFEX/KDP chain instead.
 - **Load KernelSU** late-loads a manager module through the fake credential.
   It needs an existing root shell and is unavailable in Samsung mode, where the
-  main chain already loads the bundled `ksud`.
+  main chain already late-loads the `ksud` downloaded for that build.
 - **Stop root** closes the root shell Chillet's Laboratory is holding. It does not unload
   KernelSU and does not clean up parked exploit processes; reboot for that.
 
@@ -467,18 +470,27 @@ Samsung mode is selected automatically when `Build.MANUFACTURER` or
 `Build.BRAND` is `samsung`, and can be forced under **Settings -> Device mode**.
 It uses `conf/samsung/*.conf`, runs the unified `fake` chain (`--samsung`),
 clears the child's DEFEX `creds_fast_hash` slot, moves the worker to
-`u:r:init:s0`, bind-mounts the bundled diabl0w/KernelSU `assets/samsung/libksud.so`
-over `/system/bin/logcat` (KDP-safe), and leaves SELinux to `ksud`'s own
-restore. There is no generic manager discovery and no second late-load stage.
+`u:r:init:s0`, bind-mounts the downloaded KernelSU `ksud` over
+`/system/bin/logcat` (KDP-safe), and leaves SELinux to `ksud`'s own restore.
+There is no generic manager discovery and no second late-load stage.
+
+Nothing Samsung-specific ships in the APK. The app downloads one `ksud` for
+this exact kernel build from the release manifest (`kernelsu.json`), after you
+pick the manager it should pair with under **Settings -> KernelSU manager**:
+KernelSU v3.2.5 (upstream plus the Root My Galaxy Samsung patch) or
+diabl0w/KernelSU `samsung-v2.2`. Both report the package `me.weishu.kernelsu`,
+so the choice is never guessed: a module only accepts the manager certificate
+it was compiled against.
 
 Requirements:
 
 - a matching Samsung profile (see [Supported devices](supported-devices.md#samsung));
-- the [diabl0w/KernelSU](https://github.com/diabl0w/KernelSU) Samsung build.
-  The app identifies it by the manager `versionName` prefix (`samsung-v*`).
-  Upstream KernelSU with the same package name, KernelSU-Next, SukiSU Ultra
-  and BakaSU are rejected rather than late-loading a mismatched module;
-- the bundled `ksud` shipped as `assets/samsung/libksud.so`.
+- the KernelSU manager you selected, installed. The app checks its
+  `versionName` against that target and refuses a different family
+  (KernelSU-Next, SukiSU Ultra and BakaSU are rejected as well);
+- a published KernelSU pair for this build. **Settings -> Download pair**
+  fetches it, and **Get root shell** does so automatically when nothing is
+  staged.
 
 **Get root shell** runs the whole chain and **Load KernelSU** is not used. An
 unsupported Samsung kernel is refused with a message to turn Samsung mode off

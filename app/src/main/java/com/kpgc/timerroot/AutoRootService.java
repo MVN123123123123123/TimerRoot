@@ -671,6 +671,24 @@ public class AutoRootService extends Service {
                 log(problem);
                 return problem;
             }
+            /*
+             * The boot path gets no UI, so the ksud has to be fetchable here:
+             * a fresh install, an app update that changed the release, or a
+             * manager change all leave nothing staged. Best effort - a phone
+             * that never reaches the network still falls back to whatever the
+             * service already has, and openRoot() reports the miss.
+             */
+            try {
+                KsuTargets.Manager manager = KsuTargets.manager(
+                        AutoRoot.ksuManager(this));
+                if (manager != null) {
+                    KsuDownloader.Result staged = KsuDownloader.install(
+                            this, service, manager.id);
+                    log(staged.message);
+                }
+            } catch (Throwable t) {
+                log("KernelSU ksud staging failed: " + t);
+            }
         }
         show("Auto-root", samsung ? "running the Samsung chain..."
                 : "running the exploit...");

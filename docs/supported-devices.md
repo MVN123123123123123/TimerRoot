@@ -27,6 +27,25 @@ adb shell getconf PAGESIZE
 
 ## Google
 
+### Pixel 8 Pro (`husky`) — 6.1.176 Android 17 beta `DP21.261120.006` (4K and 16K)
+
+Beta build `DP21.261120.006` (factory zip `husky_beta-dp21.261120.006-factory-0ac4da69.zip`,
+Android 17 / daifuku). Kernel
+`6.1.176-android14-11-g8bc4db3e2da0-ab16799669`, shipped as both a 4K `boot.img`
+and a 16K `kernel_16k`.
+
+Profiles:
+
+- 4K pages: `conf/6.1.176-android14-11-g8bc4db3e2da0-ab16799669.conf`
+- 16K pages: `conf/6.1.176-android14-11-g8bc4db3e2da0-ab16799669-16k.conf`
+
+| Device | Codename | Factory build | Security patch | Status |
+|---|---|---|---|---|
+| Pixel 8 Pro | `husky` | `DP21.261120.006` | beta | verified in QEMU |
+
+`verified in QEMU` means both page sizes were booted against the factory
+`Image` and passed F7-F11 as uid 2000. Hardware (F12-F16) is pending.
+
 ### Pixel 6a through Pixel 10a — 6.1.172 (4K and 16K, December 2026)
 
 Build `CP4A.261205.008.B2` (security patch 2026-12-05). One identical 4K
@@ -729,10 +748,11 @@ not publish the value for that build; read the real value on a device with
 
 - Samsung mode uses `conf/samsung/*.conf`, the unified `fake` chain
   (`--samsung`), DEFEX `creds_fast_hash` clearing, a worker in `u:r:init:s0`,
-  and the bundled diabl0w/KernelSU `ksud` bind-mounted over
-  `/system/bin/logcat` for KDP safety. It is pinned to the
-  [diabl0w/KernelSU](https://github.com/diabl0w/KernelSU) Samsung build, whose
-  manager version starts with `samsung-v`; other managers are rejected.
+  and a KernelSU `ksud` downloaded for that exact build, bind-mounted over
+  `/system/bin/logcat` for KDP safety. The manager it pairs with is the one
+  picked under **Settings -> KernelSU manager** (KernelSU v3.2.5 or
+  diabl0w/KernelSU `samsung-v2.2`); the app refuses a manager from the other
+  family instead of late-loading a module it cannot read.
 - The S24 / S26 Ultra row is **untested** on purpose. Its constants were ported
   from the SamTimer reference 6.1.162 build, whose factory `boot.img` is not in
   the port workspace. Its generic `release_prefix = "6.1.162-android14-11"`

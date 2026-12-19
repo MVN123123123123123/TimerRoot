@@ -129,4 +129,20 @@ interface IUserService {
      * not be mistaken for "dead".
      */
     boolean stageRunning() = 32;
+    /**
+     * Stages one KernelSU `ksud` binary handed over by the app as
+     * `/data/local/tmp/w/ksud`, the file the exploit bind-mounts over
+     * /system/bin/logcat and then runs for late-load.
+     *
+     * The binary is a release asset chosen for the exact kernel and manager
+     * family, so it never comes from the APK. The service only checks what the
+     * caller promises: an ELF header and a sane size. Any problem is a
+     * failure string, never a partial file.
+     */
+    String stageKsud(in ParcelFileDescriptor fd) = 33;
+    /**
+     * The staged ksud as key=value lines: present, bytes and sha256. The app
+     * compares the hash with the manifest to skip a download it already has.
+     */
+    String ksudInfo() = 34;
 }

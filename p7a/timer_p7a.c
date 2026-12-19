@@ -35,10 +35,10 @@
  *     managers with randomized
  *     package names or renamed libraries -- and loads that manager's
  *     android14-6.1 module.
- *     In Samsung mode (--samsung) there is no discovery: the bundled
- *     diabl0w/KernelSU ksud is used, the manager is pinned to
- *     me.weishu.kernelsu (versionName samsung-v*), and DEFEX/kdp are
- *     handled by the vendor endgame below.
+ *     In Samsung mode (--samsung) there is no discovery: the ksud the app
+ *     downloaded for this build is used, the manager package is pinned to
+ *     me.weishu.kernelsu, and DEFEX/kdp are handled by the vendor endgame
+ *     below.
  *     The parent parks with its socket buffers holding the fake cred page.
  *
  * The trigger leaves a stale timerqueue node; every failed plant parks
@@ -115,11 +115,14 @@
  */
 #define TIMER_FORCE_MARKER "TIMER_FORCE=1"
 /*
- * Samsung mode is pinned to the diabl0w/KernelSU build.  It shares the
- * upstream KernelSU package name (its release is identified by a
- * samsung-v* manager versionName), so a profile that points at any other
- * manager package is rejected instead of silently late-loading a
- * mismatched ksud.
+ * Samsung mode late-loads the KernelSU ksud the app downloaded for this
+ * exact build.  Both published families (upstream KernelSU v3.2.5 with the
+ * Root My Galaxy patch, and diabl0w/KernelSU samsung-v2.2) share the upstream
+ * package name, so a profile that points at any other manager package is
+ * rejected instead of silently late-loading a mismatched ksud.  Which family
+ * the binary pairs with is the app's business: it downloads the matching
+ * pair, and the module only accepts the manager certificate it was built
+ * against.
  */
 #define SAMSUNG_MANAGER_PACKAGE "me.weishu.kernelsu"
 
@@ -2846,14 +2849,16 @@ static void write_runtime_env(int fd)
 /*
  * Samsung endgame, ported from SamTimer / BuSung-dev Root-My-Galaxy:
  *
- *   - the worker is already in u:r:init:s0 and has bind-mounted the bundled
- *     diabl0w/KernelSU ksud over /system/bin/logcat in a private mount
- *     namespace, so KDP does not SIGKILL a directly-exec'ed kdp-variant ksud;
- *   - the manager is pinned (me.weishu.kernelsu, samsung-v*), so there is no
+ *   - the worker is already in u:r:init:s0 and has bind-mounted the ksud the
+ *     app downloaded for this build over /system/bin/logcat in a private
+ *     mount namespace, so KDP does not SIGKILL a directly-exec'ed
+ *     kdp-variant ksud;
+ *   - the manager package is pinned (me.weishu.kernelsu), so there is no
  *     pm/find/unzip ladder and no --version probe (a direct exec gets
- *     KDP-killed and only adds noise);
- *   - the bundled ksud supports --kmi/--allow-shell; --allow-shell is
- *     required because the app's user service runs as the shell user and
+ *     KDP-killed and only adds noise).  The ksud and module are downloaded
+ *     together for the manager family the user picked in the app;
+ *   - both published ksud builds support --kmi/--allow-shell; --allow-shell
+ *     is required because the app's user service runs as the shell user and
  *     drives `su -c` for every post-load command;
  *   - SELinux is left to ksud's own restore.  Re-enforcing from userspace
  *     races ksud and can kill system_server on OneUI.
@@ -2871,7 +2876,20 @@ static void write_ksu_script_samsung(void)
         "if [ ! -x \"$KSUD\" ]; then\n"
         "  echo '[ksu] ksud missing'; echo KSU_MISSING; exit 1\n"
         "fi\n"
-        "echo \"[ksu] ksud=$KSUD size=$(stat -c %s \"$KSUD\" 2>/dev/null)\"\n"
+        "KSIZE=$(stat -c %s \"$KSUD\" 2>/dev/null)\n"
+        "echo \"[ksu] ksud=$KSUD size=$KSIZE\"\n"
+        /* A truncated or half-written download must never be exec'ed: the
+         * app validates the release hash, this is the last cheap check.
+         * Both builds are ~5 MB; anything much smaller is not a ksud. */
+        "if [ \"${KSIZE:-0}\" -lt 1000000 ]; then\n"
+        "  echo '[ksu] ksud too small'; echo KSU_MISSING; exit 1\n"
+        "fi\n"
+        /* The patched upstream build renames /data/local/tmp/.ksud-stage onto
+         * /data/adb/ksud before loading the module, because it cannot write
+         * there once the module changes its context.  Copy on every run (the
+         * rename consumes it); the diabl0w build ignores the file. */
+        "cp -f \"$KSUD\" /data/local/tmp/.ksud-stage 2>/dev/null && "
+        "chmod 755 /data/local/tmp/.ksud-stage\n"
         /* late-load registers the module asynchronously; probe with a
          * settle delay like the reference does. */
         "live() { sleep 1; grep -qi kernelsu /proc/modules 2>/dev/null "
@@ -2883,7 +2901,7 @@ static void write_ksu_script_samsung(void)
         "fi\n"
         /* If the C-side bind mount worked, /system/bin/logcat IS ksud
          * (KDP-safe path).  Real logcat never prints ksud/KernelSU, and
-         * the diabl0w build identifies itself as samsung-vX.Y. */
+         * both published builds print their own version banner. */
         "if /system/bin/logcat --version 2>/dev/null | "
         "grep -qiE 'ksud|kernelsu|samsung-v'; then\n"
         "  echo '[ksu] bind mount active, exec via logcat path'\n"

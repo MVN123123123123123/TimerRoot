@@ -954,9 +954,15 @@ endgame; profiles live in `conf/samsung/samsung-<device>-<release>.conf`.
   `adrp`+`add`+`add xTable, xTable, xPid, lsl #3`+`ldr`). If both sources exist
   they must agree; if only disassembly exists, the recovered address is used.
   Do not assume `creds_hash + 0x40000` without checking that shape.
-- **`samsung_package`** pins the manager (`me.weishu.kernelsu`,
-  `versionName samsung-v*`); the loader refuses Samsung mode with any other
-  package.
+- **`samsung_package`** pins the manager package (`me.weishu.kernelsu`); the
+  loader refuses Samsung mode with any other package. Which KernelSU family
+  the module pairs with is a user choice in the app, not a conf field.
+- **The `ksud` + module pair is per build, not bundled.** Shipping one in the
+  APK only works for the kernel it was built on: the module embeds the
+  vermagic and the manager certificate. `scripts/ksu_build.py --all --publish`
+  builds both families for every auditable banner and publishes them plus
+  `kernelsu.json`; details in `docs/porting.md#kernelsu-pair-per-build`. A
+  Samsung profile is not usable on a phone until its pair is published.
 
 ```sh
 scripts/derive_conf.py --image Image --vendor-boot vendor_boot.img.lz4 \
