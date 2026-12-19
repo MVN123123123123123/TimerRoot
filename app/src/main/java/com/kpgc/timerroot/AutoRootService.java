@@ -1140,6 +1140,21 @@ public class AutoRootService extends Service {
                 Thread.sleep(1000);
                 String log = service.readLog();
                 /*
+                 * The marker is checked before "did the stage exit", because
+                 * DirtyWrap's `fake` reports and exits instead of parking: a
+                 * load that worked would otherwise be read as an early abort.
+                 * The claim itself is not proof, so ask the kernel.
+                 */
+                if (log.contains("KSU_LOADED")) {
+                    if (service.ksuActive()) {
+                        stage.loaded = true;
+                    } else {
+                        stage.failure = "the stage printed KSU_LOADED but su does"
+                                + " not hand out u:r:ksu:s0";
+                    }
+                    return stage;
+                }
+                /*
                  * `timer fake` parks on every path that reaches the plant, so
                  * an exit is an abort, not a stage that has not printed yet.
                  * Without this a pinned profile that the binary refused (the
@@ -1156,20 +1171,6 @@ public class AutoRootService extends Service {
                 if (log.length() != lastLength) {
                     lastLength = log.length();
                     lastChange = System.currentTimeMillis();
-                }
-                if (log.contains("KSU_LOADED")) {
-                    /*
-                     * The marker is the stage's own claim, and a loader can
-                     * print it without actually handing out root. Ask the
-                     * kernel, exactly like the late-load paths below do.
-                     */
-                    if (service.ksuActive()) {
-                        stage.loaded = true;
-                    } else {
-                        stage.failure = "the stage printed KSU_LOADED but su does"
-                                + " not hand out u:r:ksu:s0";
-                    }
-                    return stage;
                 }
                 if (log.contains("selinux write failed")) {
                     stage.failure = "the selinux stage missed its race";

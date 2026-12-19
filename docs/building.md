@@ -21,22 +21,31 @@ built with the NDK. For installing the finished artifacts see
 
 ## Build the exploit binary
 
-The source in `p7a/timer_p7a.c` builds statically against the NDK. This is the
-exact command the release workflow uses:
+The binary is one program with several endgames. A profile's `exploit` key
+selects which one runs, so a build compiles every endgame's sources and links
+them behind `p7a/dispatch.c`:
 
 ```bash
-CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
-"$CC" -O2 -ffunction-sections -fdata-sections \
-  -Wl,--gc-sections -g -static -pthread \
-  -o timer p7a/timer_p7a.c
+NDK=/opt/android-sdk/ndk/29.0.14206865 scripts/build-timer.sh -o timer
 ```
+
+`--without-dirtywrap` builds the timer endgame alone (what a source tree
+without `p7a/dirtywrap/` gets). Extra clang flags are passed straight through.
+The script compiles the timer source with `-Dmain=timer_main`, the DirtyWrap
+sources with `-Dmain=exp_dw_main`, and links `p7a/dispatch.c` as the only
+`main`, so an unchanged exploit stays byte-for-byte the code it was.
+
+`p7a/dirtywrap/` ships prebuilt blobs (`dfroot-*.ko`, `splicehelper`, the netd
+payload) and builds `bootstrap` from source; nothing else needs the NDK.
 
 The release workflow sanity-checks the result before shipping it:
 
 ```bash
 file timer
-strings timer | grep -c 'target=lynx'   # must be >= 1
-stat -c %s timer                        # must be > 100000 bytes
+strings timer | grep -c 'target=lynx'                        # must be >= 1
+strings timer | grep -c 'TIMER_EXPLOITS=cve-2026-98260,cve-2026-145930'
+strings timer | grep -c 'TIMER_PROTOCOL=3'                   # the app's gate
+stat -c %s timer                                             # > 100000 bytes
 ```
 
 Then place it at `app/src/main/assets/timer` (the workflow copies it there) or
@@ -44,20 +53,16 @@ install it on a device yourself.
 
 ### Reproduce the released binary byte for byte
 
-The release asset is reproducible, but only from the repo root with the source
-named the same way. The compiler records both the working directory and the
-source path as typed, so building `p7a/timer_p7a.c` from anywhere else — or a
-copy such as `/tmp/timer.c` — yields a different binary even with identical
-flags:
+The release asset is reproducible from the repo root only. The compiler records
+both the working directory and the source path as typed, so a build from
+anywhere else yields a different binary even with identical flags:
 
 ```bash
 cd /path/to/chillets-laboratory          # the source path must be relative, as in CI
 NDK=/opt/android-sdk/ndk/29.0.14206865
-CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang
-"$CC" -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -g -static -pthread \
+NDK=$NDK scripts/build-timer.sh -o timer \
   -fdebug-compilation-dir=/home/runner/work/chillets-laboratory/chillets-laboratory \
-  -fdebug-prefix-map=$NDK=/usr/local/lib/android/sdk/ndk/29.0.14206865 \
-  -o timer p7a/timer_p7a.c
+  -fdebug-prefix-map=$NDK=/usr/local/lib/android/sdk/ndk/29.0.14206865
 sha256sum timer
 ```
 
@@ -67,13 +72,15 @@ Check any build with `readelf --debug-dump=info timer | grep -m1 DW_AT_name`
 (it must say `p7a/timer_p7a.c`) and `readelf -p .comment` (clang and LLD 21.0.0
 from NDK 29.0.14206865). A source tree that differs at all, including a
 one-line fix, obviously produces a different hash — that is the point of
-recording the hash next to every transcript.
+recording the hash next to every transcript. The binary's hash covers the
+DirtyWrap endgame too, so a change under `p7a/dirtywrap/` changes it even when
+the timer source did not.
 
 ### Install at runtime
 
 At runtime the app can also fetch the latest release asset with **Settings ->
 Exploit -> Download exploit**. That does not require a local build of the
-binary; it still needs a matching profile in `conf/`.
+binary; it still needs a matching profile in `conf/cve-2026-98260/<exploit>/`.
 
 ## Build the app with Gradle
 
@@ -92,9 +99,10 @@ Notes:
 - The root `conf/` tree is copied into the build as `assets/conf/**` by the
   `syncConfAssets` task, which is wired to `preBuild` and every
   `merge*Assets` task. The APK therefore always carries the profiles from the
-  repository root; nothing needs to be copied by hand. `conf/unsupported/` is
-  excluded: those profiles are blocked by the factory kernel config, so
-  shipping them would only let a user pick one and watch it fail at F11.
+  repository root; nothing needs to be copied by hand. Any
+  `conf/<exploit>/unsupported/` is excluded: those profiles are blocked by
+  the factory kernel config, so shipping them would only let a user pick one
+  and watch it fail at F11.
 - `applicationId` is `com.kpgc.timerroot`, `minSdk` 30, `targetSdk` 36 and
   `compileSdk` 36. The version lives in `app/build.gradle`.
 - Shizuku's API and provider come from Maven
@@ -177,14 +185,19 @@ resolving to the app.
 
 ## Adding a kernel profile
 
-Add one `conf/<release>.conf` (or `conf/samsung/*.conf`, or `conf/dirty/*.conf`)
+Add one `conf/cve-2026-98260/<release>.conf` (or
+`conf/cve-2026-98260/samsung/*.conf`, or `conf/cve-2026-98260/dirty/*.conf`)
 and rebuild the app; the asset sync picks it up automatically. No Java or C
 change is needed. The profile must be derived from the exact factory
 `boot.img`/`vendor_boot.img`.
 
+The directory names the exploit: `conf/cve-2026-98260/` holds the POSIX CPU
+timer profiles, `conf/cve-2026-145930/` the DirtyWrap ones. One merged binary
+runs whichever exploit a conf names, and the app groups the picker by CVE.
+
 A profile whose kernel lacks `CONFIG_POSIX_CPU_TIMERS_TASK_WORK` does not go
-here: put it in `conf/unsupported/`, which is excluded from the APK and from a
-default `mass.py` sweep. See that directory's `README.md`.
+here: put it in `conf/cve-2026-98260/unsupported/`, which is excluded from the
+APK and from a default `mass.py` sweep. See that directory's `README.md`.
 
 ## Samsung KernelSU pair
 
@@ -222,8 +235,8 @@ record the evidence in [PORT_LOG.md](../PORT_LOG.md).
 Before shipping a profile, run its parser and invariants:
 
 ```bash
-timer --conf conf/<release>.conf target
-timer --conf conf/<release>.conf selfcheck
+timer --conf conf/cve-2026-98260/<release>.conf target
+timer --conf conf/cve-2026-98260/<release>.conf selfcheck
 ```
 
 `selfcheck` exits non-zero on any invariant failure and never touches the

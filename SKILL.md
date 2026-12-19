@@ -23,7 +23,8 @@ build you only have to derive four things:
 3. the cred/task/slab sizes (mostly family-predictable, confirm from BTF),
 4. `selinux_blob_off` (LSM order, the one that is *not* a lookup).
 
-Everything lands in a **conf file** (`conf/<release>.conf`, HOCON syntax).
+Everything lands in a **conf file** (`conf/cve-2026-98260/<release>.conf`, HOCON
+syntax; the directory names the exploit, and a conf declares it too).
 No source edits are needed for a new profile: the binary loads the conf,
 asserts the invariants in `--selfcheck`, and refuses a foreign banner before
 touching the kernel.
@@ -54,7 +55,7 @@ no error return — every gate below exists to catch that before the write.
 | 0 | Identify banner, confirm the bug is still present | F1 |
 | 1 | Pull factory `boot.img` + vmlinux + BTF from the OTA | F2 |
 | 2 | Derive the per-build constants | F3–F5 |
-| 3 | Write `conf/<release>.conf` | F6 |
+| 3 | Write `conf/cve-2026-98260/<release>.conf` | F6 |
 | 4 | Static validation: `validate_conf.py`, `--selfcheck`, wrong banner | F6 |
 | 5 | QEMU against the factory Image: `target`/`ids`/`probe`/`leak`/verify | F7–F11 (F14) |
 | 6 | Device: re-run F10/F11, then `permissive` → `fake` → 200 runs | F12–F16 |
@@ -640,12 +641,17 @@ Gate: address + disassembly snippet + 6/6 symbols + blob order logged; run
 
 ## 6. Step 3 — Write the conf (F6)
 
-Create `conf/<release>.conf` (copy the closest existing profile and diff).
-Samsung goes in `conf/samsung/` (§9). Format is HOCON (`key = value`,
+Create `conf/cve-2026-98260/<release>.conf` (copy the closest existing profile
+and diff). Samsung goes in `conf/cve-2026-98260/samsung/` (§9). Format is HOCON (`key = value`,
 `#`/`//` comments); the loader `conf_defaults()` pre-fills every field with
 the 6.6/6.12-layout defaults, so **you only write what differs**. A conf that
 omits a key is not a draft — it inherits the default. Required to set on
 every profile:
+
+- `exploit = "cve-2026-98260"`: the merged binary's dispatcher reads this key
+  before any loader runs and picks the endgame from it. A conf without it is
+  treated as a timer one (that is what every profile written before the
+  multi-exploit layout says).
 
 - identity: `release` (exact banner, `-4k` suffix insensitive) or
   `release_prefix` (prefix match, cut at `-` boundaries — use the full banner
@@ -890,18 +896,21 @@ Runtime contract:
 - **One variable per run.** Never retry on a dirty device — reboot between
   attempts.
 
-Build: `aarch64-linux-gnu-gcc -static -O2 -pthread p7a/timer_p7a.c -o timer`
-(host smoke build), push, `chmod 755`. For a byte-identical match with the
-GitHub CI asset use the NDK command in `AGENTS.md` (NDK 29,
-`aarch64-linux-android21-clang`, `-O2 -ffunction-sections -fdata-sections
--Wl,--gc-sections -g -static -pthread` plus the two required
-`-fdebug-*-dir`/`-fdebug-prefix-map` flags). The shipped binary must contain
-the literal markers `TIMER_PROTOCOL=3` (and `TIMER_SAMSUNG=1` for a
-Samsung-capable build): the app scans for them before picking a profile and
-starts the binary as `timer --conf <path> --protocol 3 [--samsung] <mode>`.
-Without `--conf`, or with a lower protocol, it refuses with
-`OLD_APP_DETECTED` / `TIMER_PROTOCOL=3` instead of planting. A stale binary
-with a current marker can survive an APK update in the shell service; the
+Build: `NDK=/opt/android-sdk/ndk/29.0.14206865 scripts/build-timer.sh -o timer`
+compiles both endgames (`--without-dirtywrap` builds the timer one only) and
+links `p7a/dispatch.c` as the single `main`; it also takes the two
+`-fdebug-compilation-dir` / `-fdebug-prefix-map` flags for the exact CI
+bytes (see `AGENTS.md`). A host smoke build
+(`aarch64-linux-gnu-gcc -static -O2 -pthread p7a/timer_p7a.c -o timer`) checks
+the timer C code but is not the Android binary. The shipped binary must carry
+`TIMER_PROTOCOL=3`, `TIMER_EXPLOITS=cve-2026-98260,cve-2026-145930` (whatever
+it was actually built with) and `TIMER_SAMSUNG=1`: the app scans for them
+before picking a profile and starts the binary as
+`timer --conf <path> --protocol 3 [--samsung] <mode>`. The dispatcher reads
+the conf's `exploit` key to choose the loader; without `--conf`, or with a
+lower protocol, the loader refuses with `OLD_APP_DETECTED` /
+`TIMER_PROTOCOL=3` instead of planting. A stale binary with a current marker
+can survive an APK update in the shell service; the
 beta channel force-refreshes the rolling asset for that reason — when a fix
 "does not appear" on device, compare the staged binary's SHA-256 with the
 built asset before debugging the profile. Stable builds keep the ten newest
@@ -939,7 +948,7 @@ stop, not a failure.
 ## 9. Samsung mode
 
 Samsung kernels (DEFEX, KDP, Knox RKP) need extra fields and a different
-endgame; profiles live in `conf/samsung/samsung-<device>-<release>.conf`.
+endgame; profiles live in `conf/cve-2026-98260/samsung/samsung-<device>-<release>.conf`.
 
 - **`release_prefix` = the full banner.** Sibling builds share the numeric
   release but differ in the `ab<model>` firmware suffix and every text
@@ -1145,7 +1154,7 @@ Grep the log; each line maps to one cause.
 | F7 passes for a profile whose Image is not the one booted | the gate only checked `target=lynx`, a constant the binary prints for every profile | also compare `kernel=`/`pagesize=` against the conf (current `gate_target()`) |
 | `runhigh: uid=0 …` in a transcript claimed as F11 evidence | the port tree's `runhigh` only raised `rlimit`, it never dropped privileges | rebuild `runhigh` so it `setresgid`/`setresuid`s to 2000; the gate now fails such a run outright |
 | `no KASLR slide` on `fake` | slide missing before the first endgame write | `calibrate_base()` must store `g_slide` from `site0`; re-run probe |
-| `burst hit=1`, clean `write mode=zero`, then `left child uid=2000` on **all six** plants | two causes, same transcript: (a) the kernel has no `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`, so the fired timer is expired inline in tick/irq context, or (b) `begin_new_exec` calls `posix_cpu_timers_exit` **before** the new mm is installed, so the dequeue walks the old signal's queue — in both the exit path never runs `rb_erase` on the reclaimed node, so the reclaim succeeds and the write never happens | not fixable from the conf. Run `check_exec_order()` first (it names the case); either way mark the release unsupported — see "Config-gated erase" and `conf/unsupported/README.md` |
+| `burst hit=1`, clean `write mode=zero`, then `left child uid=2000` on **all six** plants | two causes, same transcript: (a) the kernel has no `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`, so the fired timer is expired inline in tick/irq context, or (b) `begin_new_exec` calls `posix_cpu_timers_exit` **before** the new mm is installed, so the dequeue walks the old signal's queue — in both the exit path never runs `rb_erase` on the reclaimed node, so the reclaim succeeds and the write never happens | not fixable from the conf. Run `check_exec_order()` first (it names the case); either way mark the release unsupported — see "Config-gated erase" and `conf/cve-2026-98260/unsupported/README.md` |
 | panic on first touch | any wrong constant | the log names the stage |
 
 ### Config-gated erase — `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`
@@ -1186,7 +1195,7 @@ Four factory kernels found so far are blocked this way:
 
 Their profiles are kept, documented and validated (F7–F10 all pass), but F11
 stays unfilled and the device row reads *unsupported by configuration*. They
-live in `conf/unsupported/` — excluded from the APK and skipped by a default
+live in `conf/cve-2026-98260/unsupported/` — excluded from the APK and skipped by a default
 `mass.py` sweep, so nobody picks one from the app or a full run and waits for
 six failed plants; `mass.py --include-unsupported` runs them deliberately. Do
 not bisect the binary, re-derive constants, or retry the plant for these: the

@@ -53,8 +53,10 @@ import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import rikka.shizuku.Shizuku;
 
@@ -3310,6 +3312,25 @@ public class MainActivity extends Activity {
                     Thread.sleep(1000);
                     String tail = service.readLog();
                     /*
+                     * The marker is checked first: DirtyWrap's `fake` reports
+                     * and exits rather than parking, so the exit test below
+                     * would otherwise turn a loaded module into an abort.
+                     */
+                    if (tail.contains("KSU_LOADED")) {
+                        /*
+                         * The stage's own marker is not proof: a loader can
+                         * print it and still not hand out root. Ask the kernel,
+                         * the same way the late-load paths below do.
+                         */
+                        if (service.ksuActive()) {
+                            loaded = true;
+                        } else {
+                            failure = "the stage printed KSU_LOADED but su does"
+                                    + " not hand out u:r:ksu:s0";
+                        }
+                        break;
+                    }
+                    /*
                      * `timer fake` parks on every path that reaches the
                      * plant, including a successful late-load, so the process
                      * disappearing means it refused the profile or hit a
@@ -3330,20 +3351,6 @@ public class MainActivity extends Activity {
                     if (tail.length() != lastLen) {
                         lastLen = tail.length();
                         lastChange = System.currentTimeMillis();
-                    }
-                    if (tail.contains("KSU_LOADED")) {
-                        /*
-                         * The stage's own marker is not proof: a loader can
-                         * print it and still not hand out root. Ask the kernel,
-                         * the same way the late-load paths below do.
-                         */
-                        if (service.ksuActive()) {
-                            loaded = true;
-                        } else {
-                            failure = "the stage printed KSU_LOADED but su does"
-                                    + " not hand out u:r:ksu:s0";
-                        }
-                        break;
                     }
                     if (tail.contains("selinux write failed")) {
                         failure = "the selinux stage missed its race";
@@ -4009,6 +4016,16 @@ public class MainActivity extends Activity {
                 normal.add(p);
             }
         }
+        /*
+         * The generic profiles are one group per exploit: the conf directory
+         * names the CVE, and a merged binary runs whichever endgame that CVE
+         * provides. Keeping them apart is what lets a reader see which exploit
+         * a build actually has a profile for.
+         */
+        Map<String, List<KernelProfiles.Profile>> byExploit = new LinkedHashMap<>();
+        for (KernelProfiles.Profile p : normal) {
+            byExploit.computeIfAbsent(p.exploit, k -> new ArrayList<>()).add(p);
+        }
         sortProfileGroup(dirty, pickerPinned);
         sortProfileGroup(samsung, pickerPinned);
         sortProfileGroup(normal, pickerPinned);
@@ -4038,11 +4055,31 @@ public class MainActivity extends Activity {
                 "DEFEX/KDP profiles. Picking one runs the Samsung chain even"
                         + " with Samsung mode off.",
                 samsung, () -> openPickerGroup("Samsung", samsung)));
-        body.addView(spacer(8));
-        body.addView(pickerGroupCard("Normal",
-                "Stock GKI profiles and imported confs. Picking one runs the"
-                        + " plain chain even with Samsung mode on.",
-                normal, () -> openPickerGroup("Normal", normal)));
+        for (Map.Entry<String, List<KernelProfiles.Profile>> entry
+                : byExploit.entrySet()) {
+            String title = exploitTitle(entry.getKey());
+            List<KernelProfiles.Profile> group = entry.getValue();
+            body.addView(spacer(8));
+            body.addView(pickerGroupCard(title, exploitHint(entry.getKey()),
+                    group, () -> openPickerGroup(title, group)));
+        }
+    }
+
+    /** A profile group's title: the CVE id, or "Other" when it names none. */
+    private static String exploitTitle(String exploit) {
+        return exploit == null || exploit.isEmpty() ? "Other" : exploit;
+    }
+
+    /** One line on what the exploit a group belongs to does. */
+    private static String exploitHint(String exploit) {
+        if (ProfileRules.EXPLOIT_TIMER.equals(exploit)) {
+            return "POSIX CPU timer UAF: the original kernel profile set.";
+        }
+        if (ProfileRules.EXPLOIT_DIRTYWRAP.equals(exploit)) {
+            return "kTLS page-cache write. Needs a kernel with CONFIG_TLS and"
+                    + " its matching tls.ko on the device.";
+        }
+        return "Profiles whose conf names no known exploit.";
     }
 
     private void openPickerGroup(String title,
@@ -4499,6 +4536,19 @@ public class MainActivity extends Activity {
                             : String.valueOf(catalog.runningPageSize / 1024)
                                     + "K")
                     + ") - the binary refuses it");
+            warning.setTextColor(cError);
+            warning.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            warning.setLineSpacing(dp(2), 1f);
+            LinearLayout.LayoutParams warningParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            warningParams.topMargin = dp(4);
+            texts.addView(warning, warningParams);
+        }
+        if (!profile.exploitSupported) {
+            TextView warning = new TextView(this);
+            warning.setText("The installed timer has no " + profile.exploit
+                    + " endgame - reinstall it to run this profile");
             warning.setTextColor(cError);
             warning.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             warning.setLineSpacing(dp(2), 1f);

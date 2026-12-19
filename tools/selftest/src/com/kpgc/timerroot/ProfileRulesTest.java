@@ -28,6 +28,7 @@ public final class ProfileRulesTest {
         ranking();
         parser();
         validate(confArg);
+        exploits();
         directories(confRoot);
         labels(confRoot);
         if (failures > 0) {
@@ -228,10 +229,11 @@ public final class ProfileRulesTest {
     private static void ranking() throws Exception {
         List<String> confs = new ArrayList<>();
         Path tmp = Files.createTempDirectory("confrank");
+        Path exploit = tmp.resolve("cve-2026-98260");
         try {
-            Path dirty = Files.createDirectories(tmp.resolve("dirty"));
-            Path samsung = Files.createDirectories(tmp.resolve("samsung"));
-            write(tmp.resolve("a-generic.conf"), "release = \"6.1.162-android14-11\"\n"
+            Path dirty = Files.createDirectories(exploit.resolve("dirty"));
+            Path samsung = Files.createDirectories(exploit.resolve("samsung"));
+            write(exploit.resolve("a-generic.conf"), "release = \"6.1.162-android14-11\"\n"
                     + "page_size = 4096\n");
             write(dirty.resolve("b-dirty.conf"), "release = \"6.1.162-android14-11\"\n"
                     + "page_size = 4096\n"
@@ -252,7 +254,7 @@ public final class ProfileRulesTest {
             // though the dirty one is the more specific match.
             check("generic wins over dirty in generic mode",
                     winner(tmp, "6.1.162-android14-11", 4096, false,
-                            "V2436A", "17", 37).equals("a-generic.conf"));
+                            "V2436A", "17", 37).equals("cve-2026-98260/a-generic.conf"));
             // A dirty profile is used when nothing generic matches.
             check("dirty is used when no generic profile matches",
                     winner(tmp, "6.1.162-android14-11-onlydirty", 4096, false,
@@ -261,19 +263,19 @@ public final class ProfileRulesTest {
             // whatever their file names sort like.
             check("the identity-pinned Samsung profile beats the fallback",
                     winner(tmp, "6.1.162-android14-11-34343818", 4096, true,
-                            "SM-S926U1", "17", 37).equals("c-samsung-pinned.conf"));
+                            "SM-S926U1", "17", 37).equals("cve-2026-98260/samsung/c-samsung-pinned.conf"));
             // ...and the fallback is used on a model with no pinned profile.
             check("the fallback is used when no pin matches",
                     winner(tmp, "6.1.162-android14-11-34343818", 4096, true,
-                            "SM-S931B", "17", 37).equals("d-samsung-fallback.conf"));
+                            "SM-S931B", "17", 37).equals("cve-2026-98260/samsung/d-samsung-fallback.conf"));
             // Samsung mode must never fall back to the generic tree.
             check("Samsung mode never runs a generic profile",
                     winner(tmp, "6.1.162-android14-11", 4096, true,
-                            "SM-S931B", "17", 37).equals("d-samsung-fallback.conf"));
+                            "SM-S931B", "17", 37).equals("cve-2026-98260/samsung/d-samsung-fallback.conf"));
             // A dirty profile whose identity does not match is skipped.
             check("a dirty profile with the wrong identity is skipped",
                     winner(tmp, "6.1.162-android14-11", 4096, false,
-                            "SM-S931B", "17", 37).equals("a-generic.conf"));
+                            "SM-S931B", "17", 37).equals("cve-2026-98260/a-generic.conf"));
 
             // An imported profile is staged under its own directory and is
             // never picked on its own, however well it matches.
@@ -283,7 +285,7 @@ public final class ProfileRulesTest {
                     + "page_size = 4096\n");
             check("an imported profile matching everything is still not automatic",
                     winner(tmp, "6.1.162-android14-11", 4096, false,
-                            "V2436A", "17", 37).equals("a-generic.conf"));
+                            "V2436A", "17", 37).equals("cve-2026-98260/a-generic.conf"));
             check("an imported profile is never automatic even alone",
                     winner(tmp, "9.9.9-nothing-else", 4096, false,
                             "V2436A", "17", 37) == null);
@@ -296,34 +298,52 @@ public final class ProfileRulesTest {
     }
 
     /**
-     * The profile a run would take from {@code root}: lowest rank per
-     * directory in scan order, first name on a tie. Mirrors
+     * The profile a run would take from {@code root}: every exploit directory
+     * (conf/&lt;exploit&gt;/) is scanned in name order, then the ranking rules
+     * apply within it - lowest rank, first name on a tie. Mirrors
      * UserService.findAutomatic().
      */
     private static String winner(Path root, String release, long pageSize,
                                  boolean samsung, String model, String android,
                                  int sdk) throws Exception {
-        String[] dirs = samsung
-                ? new String[]{"samsung"}
-                : new String[]{"", "dirty"};
         String best = null;
         int bestRank = Integer.MAX_VALUE;
-        for (String sub : dirs) {
-            for (Path p : sortedConfs(root.resolve(sub))) {
-                Map<String, String> f = ProfileRules.readFields(p.toFile());
-                String kind = sub.isEmpty() ? "generic" : sub;
-                int rank = ProfileRules.matchRank(f, kind, release, pageSize,
-                        samsung, model, android, sdk);
-                if (rank == ProfileRules.RANK_NONE) {
-                    continue;
-                }
-                if (rank < bestRank) {
-                    best = p.getFileName().toString();
-                    bestRank = rank;
+        for (Path exploit : exploitDirs(root)) {
+            String[] dirs = samsung
+                    ? new String[]{"samsung"}
+                    : new String[]{"", "dirty"};
+            for (String sub : dirs) {
+                for (Path p : sortedConfs(exploit.resolve(sub))) {
+                    Map<String, String> f = ProfileRules.readFields(p.toFile());
+                    String kind = sub.isEmpty() ? "generic" : sub;
+                    int rank = ProfileRules.matchRank(f, kind, release, pageSize,
+                            samsung, model, android, sdk);
+                    if (rank == ProfileRules.RANK_NONE) {
+                        continue;
+                    }
+                    if (rank < bestRank) {
+                        best = root.relativize(p).toString();
+                        bestRank = rank;
+                    }
                 }
             }
         }
         return best;
+    }
+
+    /** The conf/&lt;exploit&gt;/ directories, sorted, as UserService scans them. */
+    private static List<Path> exploitDirs(Path root) throws Exception {
+        List<Path> out = new ArrayList<>();
+        if (!Files.isDirectory(root)) {
+            return out;
+        }
+        try (var stream = Files.list(root)) {
+            stream.filter(Files::isDirectory)
+                    .filter(p -> p.getFileName().toString().startsWith("cve-"))
+                    .sorted()
+                    .forEach(out::add);
+        }
+        return out;
     }
 
     private static List<Path> sortedConfs(Path dir) throws Exception {
@@ -506,6 +526,45 @@ public final class ProfileRulesTest {
     }
 
     /**
+     * A profile names its exploit, and each exploit has its own required keys.
+     * The timer validator must not demand a tls module, and the DirtyWrap one
+     * must not demand timer geometry: the two endgames share no fields, so a
+     * single key list would reject every profile of the other exploit.
+     */
+    private static void exploits() {
+        Map<String, String> dw = new HashMap<>();
+        dw.put("exploit", ProfileRules.EXPLOIT_DIRTYWRAP);
+        dw.put("release", "6.6.118-android15-8-abc-4k");
+        dw.put("ksu_kmi", "android15-6.6");
+        dw.put("page_size", "4096");
+        dw.put("tls_module", "tls");
+        dw.put("tls_vermagic", "6.6.118-android15-8-abc-4k SMP preempt "
+                + "mod_unload modversions aarch64");
+        check("a DirtyWrap profile validates against its own keys",
+                ProfileRules.validate(dw) == null);
+
+        Map<String, String> noTls = new HashMap<>(dw);
+        noTls.remove("tls_module");
+        check("a DirtyWrap profile without a tls module is refused",
+                ProfileRules.validate(noTls) != null);
+
+        Map<String, String> wrongVermagic = new HashMap<>(dw);
+        wrongVermagic.put("tls_vermagic", "6.6.127-android15-8-abc-4k SMP");
+        check("a tls module from another banner is refused",
+                ProfileRules.validate(wrongVermagic) != null);
+
+        Map<String, String> unknown = new HashMap<>(dw);
+        unknown.put("exploit", "cve-1999-0001");
+        check("a profile for an unknown exploit is refused",
+                ProfileRules.validate(unknown) != null);
+
+        Map<String, String> timer = new HashMap<>(dw);
+        timer.put("exploit", ProfileRules.EXPLOIT_TIMER);
+        check("a timer profile is still validated for timer geometry",
+                ProfileRules.validate(timer) != null);
+    }
+
+    /**
      * A conf's directory decides which endgame can run it: samsung/ profiles
      * are only scanned under --samsung and everything else only without it.
      * The conf's own samsung_mode has to agree, or the profile would be listed
@@ -518,19 +577,22 @@ public final class ProfileRulesTest {
          * excludes unsupported/ from assets, so its Samsung confs never run
          * and their placement carries no meaning.
          */
-        for (String sub : new String[]{"", "dirty", "samsung"}) {
-            Path dir = sub.isEmpty() ? confRoot : confRoot.resolve(sub);
-            if (!Files.isDirectory(dir)) {
-                continue;
-            }
-            for (Path p : sortedConfs(dir)) {
-                Map<String, String> f = ProfileRules.readFields(p.toFile());
-                boolean declared = ProfileRules.isSamsungProfile(f);
-                boolean isSamsungDir = "samsung".equals(sub);
-                if (declared != isSamsungDir) {
-                    wrong.add(confRoot.relativize(p) + ": samsung_mode=" + declared
-                            + " but the file is in "
-                            + (sub.isEmpty() ? "conf/" : sub + "/"));
+        for (Path exploit : exploitDirs(confRoot)) {
+            for (String sub : new String[]{"", "dirty", "samsung"}) {
+                Path dir = sub.isEmpty() ? exploit : exploit.resolve(sub);
+                if (!Files.isDirectory(dir)) {
+                    continue;
+                }
+                for (Path p : sortedConfs(dir)) {
+                    Map<String, String> f = ProfileRules.readFields(p.toFile());
+                    boolean declared = ProfileRules.isSamsungProfile(f);
+                    boolean isSamsungDir = "samsung".equals(sub);
+                    if (declared != isSamsungDir) {
+                        wrong.add(confRoot.relativize(p) + ": samsung_mode=" + declared
+                                + " but the file is in "
+                                + (sub.isEmpty() ? exploit.getFileName() + "/"
+                                        : exploit.getFileName() + "/" + sub + "/"));
+                    }
                 }
             }
         }

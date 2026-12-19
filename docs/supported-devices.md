@@ -12,7 +12,7 @@ Status legend:
 |---|---|
 | **tested** | Run on physical hardware. |
 | **verified in QEMU** | The shipped aarch64 binary ran against that factory kernel in `qemu-system-aarch64`, through `target`, `ids`, `probe`, `leak` and `verify` (F7-F11). The kernel is real; userspace, SELinux policy and KernelSU are not, so this does not replace a hardware run. |
-| **unsupported by configuration** | The profile is complete and passes F1–F10 (including the QEMU `target`/`ids`/`probe`/`leak` gates), but the factory kernel's embedded config lacks `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`. Without it the fired timer is expired inline in tick/IRQ context, so the exit path never dequeues the stale node and F11 cannot land a write. No conf change fixes it. These profiles live in `conf/unsupported/`, are not packaged into the APK, and are skipped by a `mass.py` sweep. |
+| **unsupported by configuration** | The profile is complete and passes F1–F10 (including the QEMU `target`/`ids`/`probe`/`leak` gates), but the factory kernel's embedded config lacks `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`. Without it the fired timer is expired inline in tick/IRQ context, so the exit path never dequeues the stale node and F11 cannot land a write. No conf change fixes it. These profiles live in `conf/cve-2026-98260/unsupported/`, are not packaged into the APK, and are skipped by a `mass.py` sweep. |
 | **untested** | Profile exists but has not been run, or not even booted in QEMU (see the per-family notes). |
 
 
@@ -36,8 +36,8 @@ and a 16K `kernel_16k`.
 
 Profiles:
 
-- 4K pages: `conf/6.1.176-android14-11-g8bc4db3e2da0-ab16799669.conf`
-- 16K pages: `conf/6.1.176-android14-11-g8bc4db3e2da0-ab16799669-16k.conf`
+- 4K pages: `conf/cve-2026-98260/6.1.176-android14-11-g8bc4db3e2da0-ab16799669.conf`
+- 16K pages: `conf/cve-2026-98260/6.1.176-android14-11-g8bc4db3e2da0-ab16799669-16k.conf`
 
 | Device | Codename | Factory build | Security patch | Status |
 |---|---|---|---|---|
@@ -56,8 +56,8 @@ separate `.B4` build with its own profiles (below the table). Every device's
 
 Profiles:
 
-- 4K pages: `conf/6.1.172-android14-11-g685790ab5382-ab16614533.conf`
-- 16K pages: `conf/6.1.172-android14-11-g685790ab5382-ab16614533-16k.conf`
+- 4K pages: `conf/cve-2026-98260/6.1.172-android14-11-g685790ab5382-ab16614533.conf`
+- 16K pages: `conf/cve-2026-98260/6.1.172-android14-11-g685790ab5382-ab16614533-16k.conf`
 
 | Device | Codename | Factory build | Security patch | Status |
 |---|---|---|---|---|
@@ -86,8 +86,8 @@ section refer to the October build, whose kernel is a different port.
 `CP4A.261205.008.B4` ships `6.1.172-android14-11-g7275f8d02a81-ab16585500`,
 not the shared build:
 
-- 4K pages: `conf/6.1.172-android14-11-g7275f8d02a81-ab16585500.conf`
-- 16K pages: `conf/6.1.172-android14-11-g7275f8d02a81-ab16585500-16k.conf`
+- 4K pages: `conf/cve-2026-98260/6.1.172-android14-11-g7275f8d02a81-ab16585500.conf`
+- 16K pages: `conf/cve-2026-98260/6.1.172-android14-11-g7275f8d02a81-ab16585500-16k.conf`
 
 | Device | Codename | Factory build | Security patch | Status |
 |---|---|---|---|---|
@@ -105,8 +105,8 @@ factory images.
 
 Profiles:
 
-- 4K pages: `conf/6.1.172-android14-11-g8d0115b07367-ab16385437.conf`
-- 16K pages: `conf/6.1.172-android14-11-g8d0115b07367-ab16385437-16k.conf`
+- 4K pages: `conf/cve-2026-98260/6.1.172-android14-11-g8d0115b07367-ab16385437.conf`
+- 16K pages: `conf/cve-2026-98260/6.1.172-android14-11-g8d0115b07367-ab16385437-16k.conf`
 
 | Device | Codename | Factory build | Security patch | Status |
 |---|---|---|---|---|
@@ -143,8 +143,8 @@ The Pixel 6 and 6 Pro received no November build; their December listing
 
 Profiles:
 
-- 4K pages: `conf/6.1.162-android14-11-g9dd05ae3a1de-ab16261587.conf`
-- 16K pages: `conf/6.1.162-android14-11-g9dd05ae3a1de-ab16261587-16k.conf`
+- 4K pages: `conf/cve-2026-98260/6.1.162-android14-11-g9dd05ae3a1de-ab16261587.conf`
+- 16K pages: `conf/cve-2026-98260/6.1.162-android14-11-g9dd05ae3a1de-ab16261587-16k.conf`
 
 | Device | Codename | Factory build | Security patch | Status |
 |---|---|---|---|---|
@@ -168,7 +168,7 @@ Profiles:
 
 ### Pixel 10 series — 6.6.127 (4K)
 
-Profile: `conf/6.6.127-android15-8-g91d825611104-ab16252310-4k.conf`
+Profile: `conf/cve-2026-98260/6.6.127-android15-8-g91d825611104-ab16252310-4k.conf`
 
 Build `CP3A.261005.005` (security patch 2026-10-05).
 
@@ -189,8 +189,8 @@ payloads (`2f91ae28b4c35d52…`).
 
 Profiles:
 
-- 4K pages: `conf/6.12.81-android16-6-ge0dafbce8d5c-ab16588451-4k.conf`
-- 16K pages: `conf/6.12.81-android16-6-ge0dafbce8d5c-ab16588451-16k.conf`
+- 4K pages: `conf/cve-2026-98260/6.12.81-android16-6-ge0dafbce8d5c-ab16588451-4k.conf`
+- 16K pages: `conf/cve-2026-98260/6.12.81-android16-6-ge0dafbce8d5c-ab16588451-16k.conf`
 
 | Device | Codename | Factory build | Security patch | Status |
 |---|---|---|---|---|
@@ -214,8 +214,8 @@ the section above.
 
 Profiles:
 
-- 4K pages: `conf/6.12.81-android16-6-g4a1a020d156e-ab16388316-4k.conf`
-- 16K pages: `conf/6.12.81-android16-6-g4a1a020d156e-ab16388316-16k.conf`
+- 4K pages: `conf/cve-2026-98260/6.12.81-android16-6-g4a1a020d156e-ab16388316-4k.conf`
+- 16K pages: `conf/cve-2026-98260/6.12.81-android16-6-g4a1a020d156e-ab16388316-16k.conf`
 
 | Device | Codename | Factory build | Security patch | Status |
 |---|---|---|---|---|
@@ -239,8 +239,8 @@ and the standalone `kernel_16k` are byte-identical across
 
 Profiles:
 
-- 4K pages: `conf/6.12.81-android16-6-gda51e9e59a3c-ab16583845-4k.conf`
-- 16K pages: `conf/6.12.81-android16-6-gda51e9e59a3c-ab16583845-16k.conf`
+- 4K pages: `conf/cve-2026-98260/6.12.81-android16-6-gda51e9e59a3c-ab16583845-4k.conf`
+- 16K pages: `conf/cve-2026-98260/6.12.81-android16-6-gda51e9e59a3c-ab16583845-16k.conf`
 
 The 16K payload's release string drops the `-4k` suffix, so the two profiles
 differ in `release` as well as `page_size`.
@@ -268,8 +268,8 @@ moves the series to `6.12.81-android16-6-gf5369e7496cb-ab16467452`; both the
 
 Profiles:
 
-- 4K pages: `conf/6.12.81-android16-6-gf5369e7496cb-ab16467452-4k.conf`
-- 16K pages: `conf/6.12.81-android16-6-gf5369e7496cb-ab16467452-16k.conf`
+- 4K pages: `conf/cve-2026-98260/6.12.81-android16-6-gf5369e7496cb-ab16467452-4k.conf`
+- 16K pages: `conf/cve-2026-98260/6.12.81-android16-6-gf5369e7496cb-ab16467452-16k.conf`
 
 The 16K payload's release string drops the `-4k` suffix, so the two profiles
 differ in `release` as well as `page_size`.
@@ -286,7 +286,7 @@ differ in `release` as well as `page_size`.
 
 ### Pixel 11 series — 6.12.69 (4K, October 2026)
 
-Profile: `conf/6.12.69-android16-6-g70777328ed0e-ab16108597-4k.conf`
+Profile: `conf/cve-2026-98260/6.12.69-android16-6-g70777328ed0e-ab16108597-4k.conf`
 
 Build `CD1A.261005.003` (security patch 2026-10-05). A device updated to the
 November build no longer matches this profile.
@@ -300,23 +300,23 @@ November build no longer matches this profile.
 
 ## Samsung
 
-Samsung devices use **Samsung mode** and the profiles in `conf/samsung/`. It is
+Samsung devices use **Samsung mode** and the profiles in `conf/cve-2026-98260/samsung/`. It is
 selected automatically on a Samsung device, or manually under
 **Settings -> Device mode**. See [Samsung mode](installation.md#samsung-mode).
 
-Samsung profiles are per **SKU**, not per marketing name: `conf/samsung/samsung-a376b-6.1.162.conf` is the Galaxy A37 sold in Europe, `samsung-a376u-6.1.162.conf` the US T-Mobile one. Two CSCs of the same model ship different `Image` payloads (they differ in the `ab<model>` banner and in ~900 `.text` regions), so there is one conf per firmware and no sharing.
+Samsung profiles are per **SKU**, not per marketing name: `conf/cve-2026-98260/samsung/samsung-a376b-6.1.162.conf` is the Galaxy A37 sold in Europe, `samsung-a376u-6.1.162.conf` the US T-Mobile one. Two CSCs of the same model ship different `Image` payloads (they differ in the `ab<model>` banner and in ~900 `.text` regions), so there is one conf per firmware and no sharing.
 
 ### Galaxy S series and legacy builds
 
 | Device | Model | Factory build | Android build ID | Security patch | Profile | Status |
 |---|---|---|---|---|---|---|
-| Galaxy S24 / S26 Ultra | SM-S921N / SM-S948U | — | — | — | `conf/samsung/samsung-s26u-6.1.162.conf` | untested |
-| Galaxy S24 FE | SM-S721B (Exynos 2400e) | `S721BXXUFEZJ6` (EUX) | — | 2026-10 | `conf/samsung/samsung-s24fe-6.1.162.conf` | verified in QEMU |
-| Galaxy A15 5G (legacy) | SM-A1560 (`a15xzh`) | `A1560ZHSAEZG1` | `BP4A.251205.006` | 2026-07-05 | `conf/unsupported/samsung-a15xzh-5.15.189.conf` | unsupported by configuration |
-| Galaxy S23 | SM-S911B | `S911BXXUAGZIF` (EUX) | — | 2026-10-05 | `conf/unsupported/samsung-s23-5.15.197.conf` | unsupported by configuration |
-| Galaxy S23 FE | SM-S711B (Exynos 2200) | `S711BXXSJGZI6` (EUX) | — | 2026-10-05 | `conf/unsupported/samsung-s23fe-5.10.240.conf` | unsupported by configuration |
-| Galaxy S26 FE | SM-S741B | `S741BXXS3AZK1` (EUX) | — | 2026-11-05 | `conf/samsung/samsung-s26fe-6.6.127.conf` | verified in QEMU |
-| Galaxy S25 Edge | SM-S937B | `S937BXXUBDZJB` (EUX) | — | 2026-10-05 | `conf/samsung/samsung-s25edge-6.6.127.conf` | verified in QEMU |
+| Galaxy S24 / S26 Ultra | SM-S921N / SM-S948U | — | — | — | `conf/cve-2026-98260/samsung/samsung-s26u-6.1.162.conf` | untested |
+| Galaxy S24 FE | SM-S721B (Exynos 2400e) | `S721BXXUFEZJ6` (EUX) | — | 2026-10 | `conf/cve-2026-98260/samsung/samsung-s24fe-6.1.162.conf` | verified in QEMU |
+| Galaxy A15 5G (legacy) | SM-A1560 (`a15xzh`) | `A1560ZHSAEZG1` | `BP4A.251205.006` | 2026-07-05 | `conf/cve-2026-98260/unsupported/samsung-a15xzh-5.15.189.conf` | unsupported by configuration |
+| Galaxy S23 | SM-S911B | `S911BXXUAGZIF` (EUX) | — | 2026-10-05 | `conf/cve-2026-98260/unsupported/samsung-s23-5.15.197.conf` | unsupported by configuration |
+| Galaxy S23 FE | SM-S711B (Exynos 2200) | `S711BXXSJGZI6` (EUX) | — | 2026-10-05 | `conf/cve-2026-98260/unsupported/samsung-s23fe-5.10.240.conf` | unsupported by configuration |
+| Galaxy S26 FE | SM-S741B | `S741BXXS3AZK1` (EUX) | — | 2026-11-05 | `conf/cve-2026-98260/samsung/samsung-s26fe-6.6.127.conf` | verified in QEMU |
+| Galaxy S25 Edge | SM-S937B | `S937BXXUBDZJB` (EUX) | — | 2026-10-05 | `conf/cve-2026-98260/samsung/samsung-s25edge-6.6.127.conf` | verified in QEMU |
 
 ### Galaxy A series — 65 SKUs across five kernels
 
@@ -326,91 +326,91 @@ Every profile below was derived from the factory `boot.img` fetched from Samsung
 
 | Device | Model | CSC | Factory build | Security patch | Profile | Status |
 |---|---|---|---|---|---|---|
-| Galaxy A37 | SM-A3760 | TGY | `A3760ZHS7BZK1` | 2026-11 | `conf/samsung/samsung-a3760-6.1.162.conf` | verified in QEMU |
-| Galaxy A37 | SM-A376B | EUX | `A376BXXS7BZK1` | 2026-11 | `conf/samsung/samsung-a376b-6.1.162.conf` | verified in QEMU |
-| Galaxy A37 | SM-A376E | INS | `A376EXXS7BZK2` | 2026-11 | `conf/samsung/samsung-a376e-6.1.162.conf` | verified in QEMU |
-| Galaxy A37 | SM-A376N | KOO | `A376NKSS4BZK1` | 2026-11 | `conf/samsung/samsung-a376n-6.1.162.conf` | verified in QEMU |
-| Galaxy A37 | SM-A376U | TMB | `A376USQS7BZK1` | 2026-11 | `conf/samsung/samsung-a376u-6.1.162.conf` | verified in QEMU |
-| Galaxy A37 | SM-A376W | XAC | `A376WVLS7BZK1` | 2026-11 | `conf/samsung/samsung-a376w-6.1.162.conf` | verified in QEMU |
-| Galaxy A55 | SM-A5560 | TGY | `A5560ZHSJEZK2` | 2026-11 | `conf/samsung/samsung-a5560-6.1.162.conf` | verified in QEMU |
-| Galaxy A55 | SM-A556B | EUX | `A556BXXSJEZK2` | 2026-11 | `conf/samsung/samsung-a556b-6.1.162.conf` | verified in QEMU |
-| Galaxy A55 | SM-A556E | INS | `A556EXXSJEZK2` | 2026-11 | `conf/samsung/samsung-a556e-6.1.162.conf` | verified in QEMU |
-| Galaxy A55 | SM-A556S | SKC | `A556SKSSCEZK1` | 2026-11 | `conf/samsung/samsung-a556s-6.1.162.conf` | verified in QEMU |
+| Galaxy A37 | SM-A3760 | TGY | `A3760ZHS7BZK1` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a3760-6.1.162.conf` | verified in QEMU |
+| Galaxy A37 | SM-A376B | EUX | `A376BXXS7BZK1` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a376b-6.1.162.conf` | verified in QEMU |
+| Galaxy A37 | SM-A376E | INS | `A376EXXS7BZK2` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a376e-6.1.162.conf` | verified in QEMU |
+| Galaxy A37 | SM-A376N | KOO | `A376NKSS4BZK1` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a376n-6.1.162.conf` | verified in QEMU |
+| Galaxy A37 | SM-A376U | TMB | `A376USQS7BZK1` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a376u-6.1.162.conf` | verified in QEMU |
+| Galaxy A37 | SM-A376W | XAC | `A376WVLS7BZK1` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a376w-6.1.162.conf` | verified in QEMU |
+| Galaxy A55 | SM-A5560 | TGY | `A5560ZHSJEZK2` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a5560-6.1.162.conf` | verified in QEMU |
+| Galaxy A55 | SM-A556B | EUX | `A556BXXSJEZK2` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a556b-6.1.162.conf` | verified in QEMU |
+| Galaxy A55 | SM-A556E | INS | `A556EXXSJEZK2` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a556e-6.1.162.conf` | verified in QEMU |
+| Galaxy A55 | SM-A556S | SKC | `A556SKSSCEZK1` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a556s-6.1.162.conf` | verified in QEMU |
 
 ### Galaxy A27 and A36 — 6.6.118 (Android 17)
 
 | Device | Model | CSC | Factory build | Security patch | Profile | Status |
 |---|---|---|---|---|---|---|
-| Galaxy A27 | SM-A2760 | TGY | `A2760ZHS4BZK4` | 2026-11 | `conf/samsung/samsung-a2760-6.6.118.conf` | verified in QEMU |
-| Galaxy A27 | SM-A276B | EUX | `A276BXXS4BZK4` | 2026-11 | `conf/samsung/samsung-a276b-6.6.118.conf` | verified in QEMU |
-| Galaxy A27 | SM-A276U | CCT | `A276USQS4BZK5` | 2026-11 | `conf/samsung/samsung-a276u-6.6.118.conf` | verified in QEMU |
-| Galaxy A36 | SM-A3660 | TGY | `A3660ZHSBDZK4` | 2026-11 | `conf/samsung/samsung-a3660-6.6.118.conf` | verified in QEMU |
-| Galaxy A36 | SM-A366B | EUX | `A366BXXSDDZK4` | 2026-11 | `conf/samsung/samsung-a366b-6.6.118.conf` | verified in QEMU |
-| Galaxy A36 | SM-A366E | INS | `A366EXXSDDZK5` | 2026-11 | `conf/samsung/samsung-a366e-6.6.118.conf` | verified in QEMU |
-| Galaxy A36 | SM-A366N | KOO | `A366NKSSADZK3` | 2026-11 | `conf/samsung/samsung-a366n-6.6.118.conf` | verified in QEMU |
-| Galaxy A36 | SM-A366U | TMB | `A366USQSBDZK4` | 2026-11 | `conf/samsung/samsung-a366u-6.6.118.conf` | verified in QEMU |
-| Galaxy A36 | SM-A366W | XAC | `A366WVLSBDZK4` | 2026-11 | `conf/samsung/samsung-a366w-6.6.118.conf` | verified in QEMU |
+| Galaxy A27 | SM-A2760 | TGY | `A2760ZHS4BZK4` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a2760-6.6.118.conf` | verified in QEMU |
+| Galaxy A27 | SM-A276B | EUX | `A276BXXS4BZK4` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a276b-6.6.118.conf` | verified in QEMU |
+| Galaxy A27 | SM-A276U | CCT | `A276USQS4BZK5` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a276u-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A3660 | TGY | `A3660ZHSBDZK4` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a3660-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A366B | EUX | `A366BXXSDDZK4` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a366b-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A366E | INS | `A366EXXSDDZK5` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a366e-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A366N | KOO | `A366NKSSADZK3` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a366n-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A366U | TMB | `A366USQSBDZK4` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a366u-6.6.118.conf` | verified in QEMU |
+| Galaxy A36 | SM-A366W | XAC | `A366WVLSBDZK4` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a366w-6.6.118.conf` | verified in QEMU |
 
 ### Galaxy A25, A26, A34 and A56 — 6.6.127 (Android 17)
 
 | Device | Model | CSC | Factory build | Security patch | Profile | Status |
 |---|---|---|---|---|---|---|
-| Galaxy A25 | SM-A2560 | TGY | `A2560ZHUDFZJ8` | 2026-10 | `conf/samsung/samsung-a2560-6.6.127.conf` | verified in QEMU |
-| Galaxy A25 | SM-A256B | EUX | `A256BXXUEFZJ8` | 2026-10 | `conf/samsung/samsung-a256b-6.6.127.conf` | verified in QEMU |
-| Galaxy A25 | SM-A256E | INS | `A256EXXUEFZJ8` | 2026-10 | `conf/samsung/samsung-a256e-6.6.127.conf` | verified in QEMU |
-| Galaxy A25 | SM-A256N | KOO | `A256NKSSBFZK2` | 2026-11 | `conf/samsung/samsung-a256n-6.6.127.conf` | verified in QEMU |
-| Galaxy A25 | SM-A256U | CCT | `A256USQUEFZJ8` | 2026-10 | `conf/samsung/samsung-a256u-6.6.127.conf` | verified in QEMU |
-| Galaxy A26 | SM-A266M | ZTO | `A266MUBUCDZJ5` | 2026-10 | `conf/samsung/samsung-a266m-6.6.127.conf` | verified in QEMU |
-| Galaxy A34 | SM-A3460 | TGY | `A3460ZHSGGZK1` | 2026-11 | `conf/samsung/samsung-a3460-6.6.127.conf` | verified in QEMU |
-| Galaxy A34 | SM-A346B | EUX | `A346BXXSIGZK1` | 2026-11 | `conf/samsung/samsung-a346b-6.6.127.conf` | verified in QEMU |
-| Galaxy A34 | SM-A346E | INS | `A346EXXSHGZK1` | 2026-11 | `conf/samsung/samsung-a346e-6.6.127.conf` | verified in QEMU |
-| Galaxy A34 | SM-A346M | ZTO | `A346MUBUHGZJ8` | 2026-10 | `conf/samsung/samsung-a346m-6.6.127.conf` | verified in QEMU |
-| Galaxy A34 | SM-A346N | KOO | `A346NKSSGGZK2` | 2026-11 | `conf/samsung/samsung-a346n-6.6.127.conf` | verified in QEMU |
-| Galaxy A56 | SM-A5660 | TGY | `A5660ZHSFDZK1` | — | `conf/samsung/samsung-a5660-6.6.127.conf` | verified in QEMU |
-| Galaxy A56 | SM-A566B | EUX | `A566BXXSFDZK1` | — | `conf/samsung/samsung-a566b-6.6.127.conf` | verified in QEMU |
-| Galaxy A56 | SM-A566E | INS | `A566EXXSFDZK2` | — | `conf/samsung/samsung-a566e-6.6.127.conf` | verified in QEMU |
-| Galaxy A56 | SM-A566S | SKC | `A566SKSSBDZK1` | — | `conf/samsung/samsung-a566s-6.6.127.conf` | verified in QEMU |
-| Galaxy A56 | SM-A566W | XAC | `A566WVLSCDZK1` | — | `conf/samsung/samsung-a566w-6.6.127.conf` | verified in QEMU |
+| Galaxy A25 | SM-A2560 | TGY | `A2560ZHUDFZJ8` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a2560-6.6.127.conf` | verified in QEMU |
+| Galaxy A25 | SM-A256B | EUX | `A256BXXUEFZJ8` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a256b-6.6.127.conf` | verified in QEMU |
+| Galaxy A25 | SM-A256E | INS | `A256EXXUEFZJ8` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a256e-6.6.127.conf` | verified in QEMU |
+| Galaxy A25 | SM-A256N | KOO | `A256NKSSBFZK2` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a256n-6.6.127.conf` | verified in QEMU |
+| Galaxy A25 | SM-A256U | CCT | `A256USQUEFZJ8` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a256u-6.6.127.conf` | verified in QEMU |
+| Galaxy A26 | SM-A266M | ZTO | `A266MUBUCDZJ5` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a266m-6.6.127.conf` | verified in QEMU |
+| Galaxy A34 | SM-A3460 | TGY | `A3460ZHSGGZK1` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a3460-6.6.127.conf` | verified in QEMU |
+| Galaxy A34 | SM-A346B | EUX | `A346BXXSIGZK1` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a346b-6.6.127.conf` | verified in QEMU |
+| Galaxy A34 | SM-A346E | INS | `A346EXXSHGZK1` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a346e-6.6.127.conf` | verified in QEMU |
+| Galaxy A34 | SM-A346M | ZTO | `A346MUBUHGZJ8` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a346m-6.6.127.conf` | verified in QEMU |
+| Galaxy A34 | SM-A346N | KOO | `A346NKSSGGZK2` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a346n-6.6.127.conf` | verified in QEMU |
+| Galaxy A56 | SM-A5660 | TGY | `A5660ZHSFDZK1` | — | `conf/cve-2026-98260/samsung/samsung-a5660-6.6.127.conf` | verified in QEMU |
+| Galaxy A56 | SM-A566B | EUX | `A566BXXSFDZK1` | — | `conf/cve-2026-98260/samsung/samsung-a566b-6.6.127.conf` | verified in QEMU |
+| Galaxy A56 | SM-A566E | INS | `A566EXXSFDZK2` | — | `conf/cve-2026-98260/samsung/samsung-a566e-6.6.127.conf` | verified in QEMU |
+| Galaxy A56 | SM-A566S | SKC | `A566SKSSBDZK1` | — | `conf/cve-2026-98260/samsung/samsung-a566s-6.6.127.conf` | verified in QEMU |
+| Galaxy A56 | SM-A566W | XAC | `A566WVLSCDZK1` | — | `conf/cve-2026-98260/samsung/samsung-a566w-6.6.127.conf` | verified in QEMU |
 
 ### Galaxy A07, A15, A16, A17, A24 and A57 — 6.12.69 (Android 17)
 
 | Device | Model | CSC | Factory build | Security patch | Profile | Status |
 |---|---|---|---|---|---|---|
-| Galaxy A07 | SM-A075F | XSG | `A075FXXS7DZK3` | 2026-11 | `conf/samsung/samsung-a075f-6.12.69.conf` | verified in QEMU |
-| Galaxy A07 | SM-A075M | ZTO | `A075MUBU7DZJ5` | 2026-10 | `conf/samsung/samsung-a075m-6.12.69.conf` | verified in QEMU |
-| Galaxy A07 | SM-A077F | XSG | `A077FXXS2BZK1` | 2026-11 | `conf/samsung/samsung-a077f-6.12.69.conf` | verified in QEMU |
-| Galaxy A15 | SM-A155F | EUX | `A155FXXUCFZJ4` | 2026-10 | `conf/samsung/samsung-a155f-6.12.69.conf` | verified in QEMU |
-| Galaxy A15 | SM-A155M | ZTO | `A155MUBUCFZJ4` | 2026-10 | `conf/samsung/samsung-a155m-6.12.69.conf` | verified in QEMU |
-| Galaxy A15 | SM-A155N | KOO | `A155NKSSCEZK2` | 2026-11 | `conf/samsung/samsung-a155n-6.12.69.conf` | verified in QEMU |
-| Galaxy A16 | SM-A165F | EUX | `A165FXXUBEZJ7` | 2026-10 | `conf/samsung/samsung-a165f-6.12.69.conf` | verified in QEMU |
-| Galaxy A16 | SM-A165M | ZTO | `A165MUBUBEZJ7` | 2026-10 | `conf/samsung/samsung-a165m-6.12.69.conf` | verified in QEMU |
-| Galaxy A16 | SM-A165N | KOO | `A165NKSS9EZK1` | 2026-11 | `conf/samsung/samsung-a165n-6.12.69.conf` | verified in QEMU |
-| Galaxy A17 | SM-A175F | EUX | `A175FXXU7DZJ3` | 2026-10 | `conf/samsung/samsung-a175f-6.12.69.conf` | verified in QEMU |
-| Galaxy A17 | SM-A175N | KOO | `A175NKSS8DZK2` | 2026-11 | `conf/samsung/samsung-a175n-6.12.69.conf` | verified in QEMU |
-| Galaxy A24 | SM-A245N | KOO | `A245NKSSBGZK2` | 2026-11 | `conf/samsung/samsung-a245n-6.12.69.conf` | verified in QEMU |
-| Galaxy A57 | SM-A5760 | TGY | `A5760ZHS7BZK1` | — | `conf/samsung/samsung-a5760-6.12.69.conf` | verified in QEMU |
-| Galaxy A57 | SM-A576B | EUX | `A576BXXS7BZK1` | — | `conf/samsung/samsung-a576b-6.12.69.conf` | verified in QEMU |
-| Galaxy A57 | SM-A576S | SKC | `A576SKSS4BZK1` | — | `conf/samsung/samsung-a576s-6.12.69.conf` | verified in QEMU |
-| Galaxy A57 | SM-A576U | TMB | `A576USQS5BZK1` | — | `conf/samsung/samsung-a576u-6.12.69.conf` | verified in QEMU |
-| Galaxy A57 | SM-A576W | XAC | `A576WVLS7BZK1` | — | `conf/samsung/samsung-a576w-6.12.69.conf` | verified in QEMU |
+| Galaxy A07 | SM-A075F | XSG | `A075FXXS7DZK3` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a075f-6.12.69.conf` | verified in QEMU |
+| Galaxy A07 | SM-A075M | ZTO | `A075MUBU7DZJ5` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a075m-6.12.69.conf` | verified in QEMU |
+| Galaxy A07 | SM-A077F | XSG | `A077FXXS2BZK1` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a077f-6.12.69.conf` | verified in QEMU |
+| Galaxy A15 | SM-A155F | EUX | `A155FXXUCFZJ4` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a155f-6.12.69.conf` | verified in QEMU |
+| Galaxy A15 | SM-A155M | ZTO | `A155MUBUCFZJ4` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a155m-6.12.69.conf` | verified in QEMU |
+| Galaxy A15 | SM-A155N | KOO | `A155NKSSCEZK2` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a155n-6.12.69.conf` | verified in QEMU |
+| Galaxy A16 | SM-A165F | EUX | `A165FXXUBEZJ7` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a165f-6.12.69.conf` | verified in QEMU |
+| Galaxy A16 | SM-A165M | ZTO | `A165MUBUBEZJ7` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a165m-6.12.69.conf` | verified in QEMU |
+| Galaxy A16 | SM-A165N | KOO | `A165NKSS9EZK1` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a165n-6.12.69.conf` | verified in QEMU |
+| Galaxy A17 | SM-A175F | EUX | `A175FXXU7DZJ3` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a175f-6.12.69.conf` | verified in QEMU |
+| Galaxy A17 | SM-A175N | KOO | `A175NKSS8DZK2` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a175n-6.12.69.conf` | verified in QEMU |
+| Galaxy A24 | SM-A245N | KOO | `A245NKSSBGZK2` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a245n-6.12.69.conf` | verified in QEMU |
+| Galaxy A57 | SM-A5760 | TGY | `A5760ZHS7BZK1` | — | `conf/cve-2026-98260/samsung/samsung-a5760-6.12.69.conf` | verified in QEMU |
+| Galaxy A57 | SM-A576B | EUX | `A576BXXS7BZK1` | — | `conf/cve-2026-98260/samsung/samsung-a576b-6.12.69.conf` | verified in QEMU |
+| Galaxy A57 | SM-A576S | SKC | `A576SKSS4BZK1` | — | `conf/cve-2026-98260/samsung/samsung-a576s-6.12.69.conf` | verified in QEMU |
+| Galaxy A57 | SM-A576U | TMB | `A576USQS5BZK1` | — | `conf/cve-2026-98260/samsung/samsung-a576u-6.12.69.conf` | verified in QEMU |
+| Galaxy A57 | SM-A576W | XAC | `A576WVLS7BZK1` | — | `conf/cve-2026-98260/samsung/samsung-a576w-6.12.69.conf` | verified in QEMU |
 
 ### Galaxy A06, A07 and A15 — 6.18.21 (Android 17)
 
 | Device | Model | CSC | Factory build | Security patch | Profile | Status |
 |---|---|---|---|---|---|---|
-| Galaxy A06 | SM-A066B | XME | `A066BXXU8DZJ7` | 2026-10 | `conf/samsung/samsung-a066b-6.18.21.conf` | verified in QEMU |
-| Galaxy A06 | SM-A066E | XSG | `A066EXXU8DZJ7` | 2026-10 | `conf/samsung/samsung-a066e-6.18.21.conf` | verified in QEMU |
-| Galaxy A06 | SM-A066M | ZTO | `A066MUBU9DZJ7` | 2026-10 | `conf/samsung/samsung-a066m-6.18.21.conf` | verified in QEMU |
-| Galaxy A07 | SM-A076B | XME | `A076BXXS6CZK4` | 2026-11 | `conf/samsung/samsung-a076b-6.18.21.conf` | verified in QEMU |
-| Galaxy A07 | SM-A076E | XSG | `A076EXXU5CZJ5` | 2026-10 | `conf/samsung/samsung-a076e-6.18.21.conf` | verified in QEMU |
-| Galaxy A07 | SM-A076M | ZTO | `A076MXXU5CZJ5` | 2026-10 | `conf/samsung/samsung-a076m-6.18.21.conf` | verified in QEMU |
-| Galaxy A15 | SM-A1560 | TGY | `A1560ZHUAFZJC` | 2026-10 | `conf/samsung/samsung-a1560-6.18.21.conf` | verified in QEMU |
-| Galaxy A15 | SM-A156B | EUX | `A156BXXUBFZJC` | 2026-10 | `conf/samsung/samsung-a156b-6.18.21.conf` | verified in QEMU |
-| Galaxy A15 | SM-A156E | INS | `A156EDXUAFZJC` | 2026-10 | `conf/samsung/samsung-a156e-6.18.21.conf` | verified in QEMU |
-| Galaxy A15 | SM-A156L | LUC | `A156LKSSBEZK2` | 2026-11 | `conf/samsung/samsung-a156l-6.18.21.conf` | verified in QEMU |
-| Galaxy A15 | SM-A156M | ZTO | `A156MUBUAFZJC` | 2026-10 | `conf/samsung/samsung-a156m-6.18.21.conf` | verified in QEMU |
-| Galaxy A15 | SM-A156U | TMB | `A156USQUDFZJD` | 2026-10 | `conf/samsung/samsung-a156u-6.18.21.conf` | verified in QEMU |
-| Galaxy A15 | SM-A156W | XAC | `A156WVLUCFZJD` | 2026-10 | `conf/samsung/samsung-a156w-6.18.21.conf` | verified in QEMU |
+| Galaxy A06 | SM-A066B | XME | `A066BXXU8DZJ7` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a066b-6.18.21.conf` | verified in QEMU |
+| Galaxy A06 | SM-A066E | XSG | `A066EXXU8DZJ7` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a066e-6.18.21.conf` | verified in QEMU |
+| Galaxy A06 | SM-A066M | ZTO | `A066MUBU9DZJ7` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a066m-6.18.21.conf` | verified in QEMU |
+| Galaxy A07 | SM-A076B | XME | `A076BXXS6CZK4` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a076b-6.18.21.conf` | verified in QEMU |
+| Galaxy A07 | SM-A076E | XSG | `A076EXXU5CZJ5` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a076e-6.18.21.conf` | verified in QEMU |
+| Galaxy A07 | SM-A076M | ZTO | `A076MXXU5CZJ5` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a076m-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A1560 | TGY | `A1560ZHUAFZJC` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a1560-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156B | EUX | `A156BXXUBFZJC` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a156b-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156E | INS | `A156EDXUAFZJC` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a156e-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156L | LUC | `A156LKSSBEZK2` | 2026-11 | `conf/cve-2026-98260/samsung/samsung-a156l-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156M | ZTO | `A156MUBUAFZJC` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a156m-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156U | TMB | `A156USQUDFZJD` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a156u-6.18.21.conf` | verified in QEMU |
+| Galaxy A15 | SM-A156W | XAC | `A156WVLUCFZJD` | 2026-10 | `conf/cve-2026-98260/samsung/samsung-a156w-6.18.21.conf` | verified in QEMU |
 
 The 6.1.162 Exynos builds (S24, S24+, S24 FE and the reference S26 Ultra)
 report the same `uname -r`, `6.1.162-android14-11`, with no model suffix, so
@@ -433,22 +433,22 @@ every A-series `release_prefix` is pinned to the whole banner.
 
 | Device | Codename | Factory build | Android build ID | Security patch | Profile | Status |
 |---|---|---|---|---|---|---|
-| Redmi Note 15 Pro+ 5G | `flourite` | `OS3.0.318.0.WPRCNXM` | — | — | `conf/6.1.138-android14-11-g0c3d559bcd85-ab14529422.conf` | verified in QEMU |
-| Redmi Note 15 Pro 5G | `lapis` | `OS3.0.309.0.WPPCNXM` | — | — | `conf/6.1.138-android14-11-g51f8c580613d-ab13911623.conf` | verified in QEMU |
+| Redmi Note 15 Pro+ 5G | `flourite` | `OS3.0.318.0.WPRCNXM` | — | — | `conf/cve-2026-98260/6.1.138-android14-11-g0c3d559bcd85-ab14529422.conf` | verified in QEMU |
+| Redmi Note 15 Pro 5G | `lapis` | `OS3.0.309.0.WPPCNXM` | — | — | `conf/cve-2026-98260/6.1.138-android14-11-g51f8c580613d-ab13911623.conf` | verified in QEMU |
 
 ### Xiaomi 15, Redmi Note 15 and Redmi Note 17 — 6.6.118 (4K)
 
 | Device | Codename | Factory build | Android build ID | Security patch | Profile | Status |
 |---|---|---|---|---|---|---|
-| Xiaomi 15 | `dada` | `OS3.0.307.0.WOCCNXM` | — | — | `conf/6.6.118-android15-8-gc44b714366cc-abogki519650608-4k.conf` | verified in QEMU |
-| Xiaomi 15 | `dada` | `OS4.0.0.11.XOCMIXM` (global, Android 17) | `CP2A.260605.016` | 2026-09-01 | `conf/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` | verified in QEMU |
-| Xiaomi 15T Pro | `klimt` | `OS4.0.2.0.XOSMIXM` (global, Android 17) | — | — | `conf/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` | shared OS4 profile; boots without the vendor task extension (`0x12c0`), which the runtime scan accepts |
-| Redmi Turbo 4 Pro / POCO F7 | `onyx` | `OS4.0.4.0.XOLCNXM` | — | — | `conf/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` | verified in QEMU |
-| Redmi Note 15 5G | `kunzite` | `OS3.0.304.0.WPQCNXM` | — | — | `conf/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | verified in QEMU |
-| Redmi Turbo 4 Pro / POCO F7 | `onyx` | `OS3.0.303.0.WOLMIXM` | — | — | `conf/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | verified in QEMU |
-| Redmi Turbo 4 Pro / POCO F7 | `onyx` | `OS3.0.304.0.WOLMIXM` | `BP2A.250605.031.A3` | 2026-10-01 | `conf/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | verified in QEMU |
-| Redmi Note 17 5G | `mist` | `OS3.0.311.0.WPUCNXM` | — | — | `conf/6.6.118-android15-8-g666ad52b8230-ab15657065-4k.conf` | verified in QEMU |
-| Redmi Note 17 Pro 5G | `iolite` | `OS3.0.314.0.WDQCNXM` | — | — | `conf/6.6.118-android15-8-gb9cc6ec16bc8-abogki536571621-4k.conf` | verified in QEMU |
+| Xiaomi 15 | `dada` | `OS3.0.307.0.WOCCNXM` | — | — | `conf/cve-2026-98260/6.6.118-android15-8-gc44b714366cc-abogki519650608-4k.conf` | verified in QEMU |
+| Xiaomi 15 | `dada` | `OS4.0.0.11.XOCMIXM` (global, Android 17) | `CP2A.260605.016` | 2026-09-01 | `conf/cve-2026-98260/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` | verified in QEMU |
+| Xiaomi 15T Pro | `klimt` | `OS4.0.2.0.XOSMIXM` (global, Android 17) | — | — | `conf/cve-2026-98260/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` | shared OS4 profile; boots without the vendor task extension (`0x12c0`), which the runtime scan accepts |
+| Redmi Turbo 4 Pro / POCO F7 | `onyx` | `OS4.0.4.0.XOLCNXM` | — | — | `conf/cve-2026-98260/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` | verified in QEMU |
+| Redmi Note 15 5G | `kunzite` | `OS3.0.304.0.WPQCNXM` | — | — | `conf/cve-2026-98260/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | verified in QEMU |
+| Redmi Turbo 4 Pro / POCO F7 | `onyx` | `OS3.0.303.0.WOLMIXM` | — | — | `conf/cve-2026-98260/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | verified in QEMU |
+| Redmi Turbo 4 Pro / POCO F7 | `onyx` | `OS3.0.304.0.WOLMIXM` | `BP2A.250605.031.A3` | 2026-10-01 | `conf/cve-2026-98260/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | verified in QEMU |
+| Redmi Note 17 5G | `mist` | `OS3.0.311.0.WPUCNXM` | — | — | `conf/cve-2026-98260/6.6.118-android15-8-g666ad52b8230-ab15657065-4k.conf` | verified in QEMU |
+| Redmi Note 17 Pro 5G | `iolite` | `OS3.0.314.0.WDQCNXM` | — | — | `conf/cve-2026-98260/6.6.118-android15-8-gb9cc6ec16bc8-abogki536571621-4k.conf` | verified in QEMU |
 
 ### Redmi Note 15 and Note 17 — standalone payloads
 
@@ -457,10 +457,10 @@ profile.
 
 | Device | Codename | Factory build | Android build ID | Security patch | Kernel | Profile | Status |
 |---|---|---|---|---|---|---|---|
-| Redmi Note 15 4G | `spinel` | `OS3.0.303.0.WPGMIXM` | — | — | `6.12.69` | `conf/6.12.69-android16-6-g014ca48a80ee-ab15889839-4k.conf` | verified in QEMU |
-| Redmi Note 15 Pro 4G | `charoite` | `OS3.0.304.0.WPFMIXM` | — | — | `6.12.30` | `conf/6.12.30-android16-5-g6e872b4863d6-ab13847919-4k.conf` | verified in QEMU |
-| Redmi Note 17 4G | `zephyr` | `OS3.0.311.0.WBUMIXM` | — | — | `5.15.194` | `conf/unsupported/5.15.194-android13-8-00015-gf5526d1116e5-ab15004895.conf` | unsupported by configuration |
-| Redmi Note 17 Pro Max 5G | `brussels` | `OS3.0.311.0.WDRMIXM` | — | — | `6.12.69` | `conf/6.12.69-android16-6-g586bfab1b9c5-abogki537510563-4k.conf` | verified in QEMU |
+| Redmi Note 15 4G | `spinel` | `OS3.0.303.0.WPGMIXM` | — | — | `6.12.69` | `conf/cve-2026-98260/6.12.69-android16-6-g014ca48a80ee-ab15889839-4k.conf` | verified in QEMU |
+| Redmi Note 15 Pro 4G | `charoite` | `OS3.0.304.0.WPFMIXM` | — | — | `6.12.30` | `conf/cve-2026-98260/6.12.30-android16-5-g6e872b4863d6-ab13847919-4k.conf` | verified in QEMU |
+| Redmi Note 17 4G | `zephyr` | `OS3.0.311.0.WBUMIXM` | — | — | `5.15.194` | `conf/cve-2026-98260/unsupported/5.15.194-android13-8-00015-gf5526d1116e5-ab15004895.conf` | unsupported by configuration |
+| Redmi Note 17 Pro Max 5G | `brussels` | `OS3.0.311.0.WDRMIXM` | — | — | `6.12.69` | `conf/cve-2026-98260/6.12.69-android16-6-g586bfab1b9c5-abogki537510563-4k.conf` | verified in QEMU |
 
 ### Redmi Note 13, Redmi K70/K80/K100, Xiaomi 14/14T/15T/17T — Nov 2026 batch
 
@@ -470,23 +470,23 @@ Full F1–F11 evidence is in [`PORT_LOG.md`](../PORT_LOG.md).
 
 | Device | Codename | Factory build | Kernel | Profile | Status |
 |---|---|---|---|---|---|
-| Redmi K100 Pro / POCO F9 Pro | `athens` | `OS4.0.6.0.XPICNXM` | `6.12.69` | `conf/6.12.69-android16-6-g0a1dc0413ec7-ab16271006-4k.conf` | verified in QEMU |
+| Redmi K100 Pro / POCO F9 Pro | `athens` | `OS4.0.6.0.XPICNXM` | `6.12.69` | `conf/cve-2026-98260/6.12.69-android16-6-g0a1dc0413ec7-ab16271006-4k.conf` | verified in QEMU |
 | Redmi K100 Pro Max / POCO F9 Ultra | `songyuan` | `OS4.0.8.0.XGNCNXM` | `6.12.69` | same as above | verified in QEMU |
 | Xiaomi 17T Pro | `warhol` | `OS4.0.5.0.XPSCNXM` | `6.12.69` | same as above | verified in QEMU |
-| Xiaomi 15 Pro | `haotian` | `OS4.0.4.0.XOBCNXM` | `6.6.118` | `conf/6.6.118-android15-8-gf72a02f47f4b-abogki551678766-4k.conf` | verified in QEMU |
+| Xiaomi 15 Pro | `haotian` | `OS4.0.4.0.XOBCNXM` | `6.6.118` | `conf/cve-2026-98260/6.6.118-android15-8-gf72a02f47f4b-abogki551678766-4k.conf` | verified in QEMU |
 | Redmi K80 Pro | `miro` | `OS4.0.3.0.XOMCNXM` | `6.6.118` | same as above | verified in QEMU |
 | Xiaomi 15 Ultra | `xuanyuan` | `OS4.0.4.0.XOACNXM` | `6.6.118` | same as above | verified in QEMU |
-| Xiaomi 15T Pro | `klimt` | `OS3.0.342.0.XOSEUXM` | `6.6.118` | `conf/6.6.118-android15-8-g30c6145e49e0-ab15416827-4k.conf` | verified in QEMU |
-| Xiaomi 17T / Redmi Turbo 5 | `chagall` / `klee` | `OS4.0.5.0.XPTCNXM` / `OS4.0.5.0.XPJCNXM` | `6.6.118` | `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` (shared with OnePlus 13) | verified in QEMU |
-| Xiaomi 14 Ultra | `aurora` | `OS3.0.308.0.WNACNXM` | `6.1.157` | `conf/6.1.157-android14-11-g2b8d37d00a12-mi.conf` | verified in QEMU |
-| Redmi K80 / POCO F7 Pro | `zorn` | `OS4.0.3.0.XOKCNXM` | `6.1.157` | `conf/6.1.157-android14-11-g2de7246565ac-mi.conf` | verified in QEMU |
-| MIX Fold 4 | `goku` | `OS3.0.310.0.WNVCNXM` | `6.1.157` | `conf/6.1.157-android14-11-g5655d633b31a-mi.conf` | verified in QEMU |
-| Redmi K70E / POCO X6 Pro | `duchamp` | `OS3.0.305.0.WNLCNXM` | `6.1.138` | `conf/6.1.138-android14-11-g6ab8c9a86a33-ab14396278.conf` | verified in QEMU |
+| Xiaomi 15T Pro | `klimt` | `OS3.0.342.0.XOSEUXM` | `6.6.118` | `conf/cve-2026-98260/6.6.118-android15-8-g30c6145e49e0-ab15416827-4k.conf` | verified in QEMU |
+| Xiaomi 17T / Redmi Turbo 5 | `chagall` / `klee` | `OS4.0.5.0.XPTCNXM` / `OS4.0.5.0.XPJCNXM` | `6.6.118` | `conf/cve-2026-98260/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` (shared with OnePlus 13) | verified in QEMU |
+| Xiaomi 14 Ultra | `aurora` | `OS3.0.308.0.WNACNXM` | `6.1.157` | `conf/cve-2026-98260/6.1.157-android14-11-g2b8d37d00a12-mi.conf` | verified in QEMU |
+| Redmi K80 / POCO F7 Pro | `zorn` | `OS4.0.3.0.XOKCNXM` | `6.1.157` | `conf/cve-2026-98260/6.1.157-android14-11-g2de7246565ac-mi.conf` | verified in QEMU |
+| MIX Fold 4 | `goku` | `OS3.0.310.0.WNVCNXM` | `6.1.157` | `conf/cve-2026-98260/6.1.157-android14-11-g5655d633b31a-mi.conf` | verified in QEMU |
+| Redmi K70E / POCO X6 Pro | `duchamp` | `OS3.0.305.0.WNLCNXM` | `6.1.138` | `conf/cve-2026-98260/6.1.138-android14-11-g6ab8c9a86a33-ab14396278.conf` | verified in QEMU |
 | Xiaomi 14T Pro / Redmi K70 Ultra | `rothko` | `OS3.0.308.0.WNNCNXM` | `6.1.138` | same as above | verified in QEMU |
-| Xiaomi 14T | `degas` | `OS3.0.304.0.WNERUXM` | `6.1.138` | `conf/6.1.138-android14-11-g44bda9e8f6e9-ab13792638.conf` | verified in QEMU |
-| Redmi K70 / POCO F6 Pro | `vermeer` | `OS3.0.308.0.WNKCNXM` | `5.15.194` | `conf/unsupported/5.15.194-android13-8-00019-gf4321180a397-ab15212794.conf` | unsupported by configuration |
-| Redmi Note 13 Pro+ 5G | `zircon` | `OS3.0.305.0.WNOCNXM` | `5.15.194` | `conf/unsupported/5.15.194-android13-8-00038-g853eb7b6b965-ab15936612.conf` | unsupported by configuration |
-| Redmi Note 13 Pro 5G / POCO X6 5G | `garnet` | `OS3.0.306.0.WNRCNXM` | `5.10.236` | `conf/unsupported/5.10.236-android12-9-00003-gfb24cf99ad97-ab14313284.conf` | unsupported by configuration |
+| Xiaomi 14T | `degas` | `OS3.0.304.0.WNERUXM` | `6.1.138` | `conf/cve-2026-98260/6.1.138-android14-11-g44bda9e8f6e9-ab13792638.conf` | verified in QEMU |
+| Redmi K70 / POCO F6 Pro | `vermeer` | `OS3.0.308.0.WNKCNXM` | `5.15.194` | `conf/cve-2026-98260/unsupported/5.15.194-android13-8-00019-gf4321180a397-ab15212794.conf` | unsupported by configuration |
+| Redmi Note 13 Pro+ 5G | `zircon` | `OS3.0.305.0.WNOCNXM` | `5.15.194` | `conf/cve-2026-98260/unsupported/5.15.194-android13-8-00038-g853eb7b6b965-ab15936612.conf` | unsupported by configuration |
+| Redmi Note 13 Pro 5G / POCO X6 5G | `garnet` | `OS3.0.306.0.WNRCNXM` | `5.10.236` | `conf/cve-2026-98260/unsupported/5.10.236-android12-9-00003-gfb24cf99ad97-ab14313284.conf` | unsupported by configuration |
 
 The three Xiaomi 5.x kernels in this table — plus `zephyr` (Redmi Note 17 4G,
 `5.15.194`) in the standalone-payload table above — have
@@ -507,16 +507,16 @@ this batch has the option `=y` and is supported.
 
 Profiles:
 
-- `conf/6.12.69-android16-6-g43b5ab7e247d-abogki558343811-4k.conf`
-- `conf/6.12.69-android16-6-g43b5ab7e247d-abogki561813157-4k.conf`
+- `conf/cve-2026-98260/6.12.69-android16-6-g43b5ab7e247d-abogki558343811-4k.conf`
+- `conf/cve-2026-98260/6.12.69-android16-6-g43b5ab7e247d-abogki561813157-4k.conf`
 
 ### Xiaomi 18 series and Pad 9 Pro Max — 6.18.21 (4K)
 
 | Device | Codename | Factory build | Android build ID | Security patch | Profile | Status |
 |---|---|---|---|---|---|---|
-| Xiaomi 18 Pro | `hongkong` | `OS4.0.29.0.XFRCN` | — | — | `conf/6.18.21-android17-5-g284297031c53-abogki555938958-4k.conf` | verified in QEMU |
+| Xiaomi 18 Pro | `hongkong` | `OS4.0.29.0.XFRCN` | — | — | `conf/cve-2026-98260/6.18.21-android17-5-g284297031c53-abogki555938958-4k.conf` | verified in QEMU |
 | Xiaomi 18 Pro Max | `madrid` | `OS4.0.27.0.XEOCN` | — | — | same as above | verified in QEMU |
-| Xiaomi 18 Fold | `lhasa` | `OS4.0.26.0.XPNCNXM` | — | — | `conf/6.18.21-android17-5-g805aa6adea19-abogki565292102-4k.conf` | verified in QEMU |
+| Xiaomi 18 Fold | `lhasa` | `OS4.0.26.0.XPNCNXM` | — | — | `conf/cve-2026-98260/6.18.21-android17-5-g805aa6adea19-abogki565292102-4k.conf` | verified in QEMU |
 | Xiaomi Pad 9 Pro Max | `yingtian` | `OS4.0.16.0.XBMCNXM` | — | — | same as above | verified in QEMU |
 
 ## OPPO
@@ -528,7 +528,7 @@ the port workspace, unlike the imported profiles below).
 
 | Device | Model | Factory build | Android build ID | Security patch | Kernel | Profile | Status |
 |---|---|---|---|---|---|---|---|
-| OnePlus 13 | CPH2653 | `17.0.0.102(EX01)` | — | — | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | **tested** (hardware 2026-11-27) |
+| OnePlus 13 | CPH2653 | `17.0.0.102(EX01)` | — | — | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/cve-2026-98260/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | **tested** (hardware 2026-11-27) |
 
 ### Find X8 and Find X9 — December 2026 factory-image batch
 
@@ -540,18 +540,18 @@ factory `Image` in QEMU and the shipped binary ran F7-F11 as uid 2000.
 
 | Device | Model | Vendor build | Kernel | Profile | Status |
 |---|---|---|---|---|---|
-| OPPO Find X8 | CPH2651 | `CPH2651_11.C.15_2150_202608062332` | `6.6.118-android15-8-gebdfad32d749-ab15099304-4k` | `conf/6.6.118-android15-8-gebdfad32d749-ab15099304-4k.conf` | verified in QEMU |
-| OPPO Find X8 Pro | CPH2659 | `CPH2659_11.F.20_2200_202611091332` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
-| OPPO Find X8 (CN) | PKB110 | `PKB110_11.F.41_2410_202611091934` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
-| OPPO Find X8 Pro (CN) | PKC110 | `PKC110_11.F.20_2200_202611091907` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
-| OPPO Find X8s (CN) | PKT110 | — | `6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k` | `conf/6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k.conf` | verified in QEMU (re-derived from the byte-identical PKJ110 Image) |
-| OPPO Find X8 Ultra (CN) | PKJ110 | `PKJ110_11.F.27_2270_202610072350` | `6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k` | `conf/6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k.conf` | verified in QEMU |
-| OPPO Find X9 | CPH2797 | `CPH2797_11.C.40_1400_202611051702` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
-| OPPO Find X9 Pro | CPH2791 | `CPH2791_11.C.67_1670_202610290439` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
-| OPPO Find X9 (CN) | PLG110 | `PLG110_11.C.67_1670_202610290441` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
-| OPPO Find X9 Pro (CN) | PLJ110 | `PLJ110_11.C.63_1630_202611040042` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
-| OPPO Find X9 Ultra | CPH2841 | `CPH2841_11.C.12_1120_202611051008` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
-| OPPO Find X9s | CPH2671 | `CPH2671_11.C.93_1930_202609102128` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
+| OPPO Find X8 | CPH2651 | `CPH2651_11.C.15_2150_202608062332` | `6.6.118-android15-8-gebdfad32d749-ab15099304-4k` | `conf/cve-2026-98260/6.6.118-android15-8-gebdfad32d749-ab15099304-4k.conf` | verified in QEMU |
+| OPPO Find X8 Pro | CPH2659 | `CPH2659_11.F.20_2200_202611091332` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/cve-2026-98260/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
+| OPPO Find X8 (CN) | PKB110 | `PKB110_11.F.41_2410_202611091934` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/cve-2026-98260/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
+| OPPO Find X8 Pro (CN) | PKC110 | `PKC110_11.F.20_2200_202611091907` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/cve-2026-98260/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
+| OPPO Find X8s (CN) | PKT110 | — | `6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k` | `conf/cve-2026-98260/6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k.conf` | verified in QEMU (re-derived from the byte-identical PKJ110 Image) |
+| OPPO Find X8 Ultra (CN) | PKJ110 | `PKJ110_11.F.27_2270_202610072350` | `6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k` | `conf/cve-2026-98260/6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k.conf` | verified in QEMU |
+| OPPO Find X9 | CPH2797 | `CPH2797_11.C.40_1400_202611051702` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/cve-2026-98260/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
+| OPPO Find X9 Pro | CPH2791 | `CPH2791_11.C.67_1670_202610290439` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/cve-2026-98260/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
+| OPPO Find X9 (CN) | PLG110 | `PLG110_11.C.67_1670_202610290441` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/cve-2026-98260/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
+| OPPO Find X9 Pro (CN) | PLJ110 | `PLJ110_11.C.63_1630_202611040042` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/cve-2026-98260/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
+| OPPO Find X9 Ultra | CPH2841 | `CPH2841_11.C.12_1120_202611051008` | `6.12.69-android16-6-g5fd39602326e-ab16372235-4k` | `conf/cve-2026-98260/6.12.69-android16-6-g5fd39602326e-ab16372235-4k.conf` | verified in QEMU |
+| OPPO Find X9s | CPH2671 | `CPH2671_11.C.93_1930_202609102128` | `6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k` | `conf/cve-2026-98260/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` | verified in QEMU |
 
 ### Imported OPPO vendor profiles
 
@@ -560,8 +560,8 @@ in QEMU; see the notes.
 
 | Device | Model | Android build ID | Security patch | Kernel | Profile | Status |
 |---|---|---|---|---|---|---|
-| OPPO Pad mini | OPD2515 | — | — | `6.12.58-android16-6-g7704a1ae279b-ab15213644-4k` | `conf/6.12.58-android16-6-g7704a1ae279b-ab15213644-4k.conf` | untested |
-| OPPO Pad mini | OPD2515 | — | — | `6.12.69-android16-6-g242e1a07f878-ab15865446-4k` | `conf/6.12.69-android16-6-g242e1a07f878-ab15865446-4k.conf` | untested |
+| OPPO Pad mini | OPD2515 | — | — | `6.12.58-android16-6-g7704a1ae279b-ab15213644-4k` | `conf/cve-2026-98260/6.12.58-android16-6-g7704a1ae279b-ab15213644-4k.conf` | untested |
+| OPPO Pad mini | OPD2515 | — | — | `6.12.69-android16-6-g242e1a07f878-ab15865446-4k` | `conf/cve-2026-98260/6.12.69-android16-6-g242e1a07f878-ab15865446-4k.conf` | untested |
 
 ## vivo
 
@@ -569,19 +569,19 @@ in QEMU; see the notes.
 
 Seven full packages from `sysupgrade.vivo.com.cn`; the X200 family shares one
 kernel, and X Fold5 is the only 6.1 build here. Its release carries
-`-maybe-dirty`, so that profile lives under `conf/dirty/` with an identity pin.
+`-maybe-dirty`, so that profile lives under `conf/cve-2026-98260/dirty/` with an identity pin.
 All four distinct kernels were booted from their factory `Image` in QEMU and
 ran F7-F11 as uid 2000.
 
 | Device | Model | Vendor build | Kernel | Profile | Status |
 |---|---|---|---|---|---|
-| vivo X200 | PD2415 | `16.1.13.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
-| vivo X200 Pro | PD2405 | `16.1.25.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
-| vivo X200 Pro mini | PD2419 | `16.1.13.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
-| vivo X200s | PD2458 | `16.1.13.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
-| vivo X200 Ultra | PD2454 | `16.1.20.8.W10.V000L1` | `6.6.127-android15-8-g468e81627094-abogki530796776-4k` | `conf/6.6.127-android15-8-g468e81627094-abogki530796776-4k.conf` | verified in QEMU |
-| iQOO 13 | PD2408 | `16.1.19.14.W10.V000L1` | `6.6.127-android15-8-g24b70dd1cb81-abogki543627741-4k` | `conf/6.6.127-android15-8-g24b70dd1cb81-abogki543627741-4k.conf` | verified in QEMU |
-| vivo X Fold5 | PD2436 | `17.2.13.20.W10.V000L1` | `6.1.172-android14-11-maybe-dirty` | `conf/dirty/6.1.172-android14-11-maybe-dirty.conf` | verified in QEMU |
+| vivo X200 | PD2415 | `16.1.13.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/cve-2026-98260/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
+| vivo X200 Pro | PD2405 | `16.1.25.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/cve-2026-98260/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
+| vivo X200 Pro mini | PD2419 | `16.1.13.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/cve-2026-98260/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
+| vivo X200s | PD2458 | `16.1.13.1.W10.V000L1` | `6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k` | `conf/cve-2026-98260/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf` | verified in QEMU |
+| vivo X200 Ultra | PD2454 | `16.1.20.8.W10.V000L1` | `6.6.127-android15-8-g468e81627094-abogki530796776-4k` | `conf/cve-2026-98260/6.6.127-android15-8-g468e81627094-abogki530796776-4k.conf` | verified in QEMU |
+| iQOO 13 | PD2408 | `16.1.19.14.W10.V000L1` | `6.6.127-android15-8-g24b70dd1cb81-abogki543627741-4k` | `conf/cve-2026-98260/6.6.127-android15-8-g24b70dd1cb81-abogki543627741-4k.conf` | verified in QEMU |
+| vivo X Fold5 | PD2436 | `17.2.13.20.W10.V000L1` | `6.1.172-android14-11-maybe-dirty` | `conf/cve-2026-98260/dirty/6.1.172-android14-11-maybe-dirty.conf` | verified in QEMU |
 
 ## Honor
 
@@ -594,7 +594,7 @@ base package's build string.
 
 | Device | Model | Factory build | Security patch | Kernel | Profile | Status |
 |---|---|---|---|---|---|---|
-| HONOR MagicPad 4 | YLE-W09 (EEA) | `11.0.0.105(C431E10R103P1H2)` | `2026-09-01` | `6.12.58-android16-6-g09eda8c8505a-ab15950084-4k` | `conf/6.12.58-android16-6-g09eda8c8505a-ab15950084-4k.conf` | verified in QEMU |
+| HONOR MagicPad 4 | YLE-W09 (EEA) | `11.0.0.105(C431E10R103P1H2)` | `2026-09-01` | `6.12.58-android16-6-g09eda8c8505a-ab15950084-4k` | `conf/cve-2026-98260/6.12.58-android16-6-g09eda8c8505a-ab15950084-4k.conf` | verified in QEMU |
 
 The China SKU (`YLE-W00`, `11.0.0.125(C00E2R104P1)`) is a sibling reference
 only: same board (`YLE`), same `task_struct`/`cred`/`k_itimer` geometry, but a
@@ -606,18 +606,18 @@ ship.
 
 | Device | Model | Factory build | Android build ID | Security patch | Kernel | Profile | Status |
 |---|---|---|---|---|---|---|---|
-| realme (CN) | RMX6699 | 16.0.0.263 | `AP3A.240617.008` | — | `6.6.66-android15-8-g29d86c5fc9dd-abogki428889875-4k` | `conf/6.6.66-android15-8-g29d86c5fc9dd-abogki428889875-4k.conf` | untested |
+| realme (CN) | RMX6699 | 16.0.0.263 | `AP3A.240617.008` | — | `6.6.66-android15-8-g29d86c5fc9dd-abogki428889875-4k` | `conf/cve-2026-98260/6.6.66-android15-8-g29d86c5fc9dd-abogki428889875-4k.conf` | untested |
 
 ## Meizu
 
-These devices use `conf/dirty/*.conf` because their release string is not
+These devices use `conf/cve-2026-98260/dirty/*.conf` because their release string is not
 unique to one vendor build. The app also matches `device_model`,
 `android_release` and `sdk_int` before using the profile.
 
 | Device | Model | Android | Android build ID | Security patch | Kernel | Profile | Status |
 |---|---|---|---|---|---|---|---|
-| Meizu 21 Pro | MEIZU 21 Pro | 16 (SDK 36) | `BQ2A.251016.001-BP2A.250605.031.A3` | — | `6.1.25-android14-11-maybe-dirty` | `conf/dirty/6.1.25-android14-11-maybe-dirty.conf` | untested |
-| Meizu 22 | MEIZU 22 | 16 (SDK 36) | `BQ2A.251016.001-BP2A.250605.031.A3` | — | `6.6.66-android15-8-maybe-dirty-4k` | `conf/dirty/6.6.66-android15-8-maybe-dirty-4k.conf` | untested |
+| Meizu 21 Pro | MEIZU 21 Pro | 16 (SDK 36) | `BQ2A.251016.001-BP2A.250605.031.A3` | — | `6.1.25-android14-11-maybe-dirty` | `conf/cve-2026-98260/dirty/6.1.25-android14-11-maybe-dirty.conf` | untested |
+| Meizu 22 | MEIZU 22 | 16 (SDK 36) | `BQ2A.251016.001-BP2A.250605.031.A3` | — | `6.6.66-android15-8-maybe-dirty-4k` | `conf/cve-2026-98260/dirty/6.6.66-android15-8-maybe-dirty-4k.conf` | untested |
 
 Both run Flyme 12.6.0.0A.
 
@@ -746,7 +746,7 @@ not publish the value for that build; read the real value on a device with
 
 ### Samsung
 
-- Samsung mode uses `conf/samsung/*.conf`, the unified `fake` chain
+- Samsung mode uses `conf/cve-2026-98260/samsung/*.conf`, the unified `fake` chain
   (`--samsung`), DEFEX `creds_fast_hash` clearing, a worker in `u:r:init:s0`,
   and a KernelSU `ksud` downloaded for that exact build, bind-mounted over
   `/system/bin/logcat` for KDP safety. The manager it pairs with is the one
@@ -863,7 +863,7 @@ not publish the value for that build; read the real value on a device with
   `task_alloc_bytes` is `0x1440 + 0x200 = 0x1640`; the X8 family and the vivo
   images set none (`0x12c0`), except X Fold5 (`0x1500`). All eighteen have
   `CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y`, 4K pages and a usable BTF, so none
-  belong in `conf/unsupported/`. Every distinct kernel was booted from its
+  belong in `conf/cve-2026-98260/unsupported/`. Every distinct kernel was booted from its
   factory `Image` in QEMU; the shipped binary passed F7-F11 as uid 2000 and
   `selfcheck` on all seven new profiles.
 - The OPPO/vivo batch also exposed a BTF trap: the vivo X Fold5 `Image` ships
@@ -894,7 +894,7 @@ not publish the value for that build; read the real value on a device with
   so there is no factory image to boot even in principle. The Find X8s (PKT110)
   profile was re-derived from the fetched PKJ110 Image (byte-identical kernel);
   its imported `selinux_blob_off = 0x8` became `0x0`.
-- The Meizu profiles live under `conf/dirty/` because
+- The Meizu profiles live under `conf/cve-2026-98260/dirty/` because
   `...-maybe-dirty` is not unique to one vendor build. They also match
   `device_model` (`MEIZU 21 Pro` / `MEIZU 22`), `android_release` (`16`) and
   `sdk_int` (`36`). Their factory artifacts are not in the workspace either,
@@ -916,15 +916,15 @@ not publish the value for that build; read the real value on a device with
   omits it is a 4K profile: the loader defaults it to 4096 and then compares it
   unconditionally, so omitting it is not a wildcard. This is how the 4K and 16K
   builds of 6.1.162 are told apart.
-- `conf/dirty/` profiles additionally check `device_model`, `android_release`
+- `conf/cve-2026-98260/dirty/` profiles additionally check `device_model`, `android_release`
   and, when present, `sdk_int`, and they fail closed: a dirty conf without the
   required pins never matches.
-- `conf/samsung/` profiles are only scanned in Samsung mode; the generic scan
+- `conf/cve-2026-98260/samsung/` profiles are only scanned in Samsung mode; the generic scan
   never sees them, and never sees a conf in the top level that declares
-  `samsung_mode`. Within `conf/samsung/`, a profile whose `device_model`
+  `samsung_mode`. Within `conf/cve-2026-98260/samsung/`, a profile whose `device_model`
   names this device beats an unpinned one, which stays as the fallback for
   builds that predate per-model profiles.
-- In generic mode the top level is scanned before `conf/dirty/`, so a generic
+- In generic mode the top level is scanned before `conf/cve-2026-98260/dirty/`, so a generic
   profile wins over a dirty one that also matches.
 - A profile must never be selected by device name alone; the kernel build is
   the identity.
@@ -972,5 +972,5 @@ change. The profile must be derived from the exact factory
 `tested` until the full chain has run on hardware (F15/F16), and say in the
 row or notes whether the 10/10 cold-boot and 200-run reliability bar was met.
 A kernel without `CONFIG_POSIX_CPU_TIMERS_TASK_WORK` is not a working
-profile: it belongs in `conf/unsupported/` (see `README.md` there) and is left
+profile: it belongs in `conf/cve-2026-98260/unsupported/` (see `README.md` there) and is left
 out of the app.

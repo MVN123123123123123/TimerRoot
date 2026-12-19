@@ -146,22 +146,25 @@ The exploit is tied to a kernel **build**, not a device name. The timer call
 site, `cred` layout and `task_struct` offsets differ per build, and a binary
 built for another kernel corrupts the kernel instead of failing safely. One
 binary serves every profile in this repository: every kernel-specific constant
-lives in a HOCON file under `conf/`, and the app picks the file at runtime:
+lives in a HOCON file under `conf/cve-2026-98260/<exploit>/`, and the app picks the file at
+runtime:
 
 - `release` must equal `uname -r`. A trailing `-4k` is optional on both sides,
   so `...-ab16252310` and `...-ab16252310-4k` are the same kernel.
-- Profiles under `conf/unsupported/` are **not** packaged into the app and are
-  skipped by a default `mass.py` sweep. Their kernel cannot run this exploit
-  (no `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`), so a device that matches one gets
-  "no matching profile" instead of a run that fails after six plants.
+- Profiles under `conf/cve-2026-98260/unsupported/` are **not** packaged into
+  the app and are skipped by a default `mass.py` sweep. Their kernel cannot
+  run this exploit (no `CONFIG_POSIX_CPU_TIMERS_TASK_WORK`), so a device that
+  matches one gets "no matching profile" instead of a run that fails after
+  six plants.
 - When the profile sets `page_size`, `sysconf(_SC_PAGESIZE)` must match too.
   This is how the 4K and 16K builds of 6.1.162 are told apart; they share a
   release string.
-- Profiles under `conf/dirty/` have a release string that is not unique to one
-  vendor build (`-maybe-dirty`), so `device_model`, `android_release` and
-  (when present) `sdk_int` must also match the device.
-- Samsung profiles use `release_prefix` under `conf/samsung/` and are only
-  scanned in Samsung mode. The prefix is matched at `-` boundaries.
+- Profiles under `conf/cve-2026-98260/dirty/` have a release string that is not
+  unique to one vendor build (`-maybe-dirty`), so `device_model`,
+  `android_release` and (when present) `sdk_int` must also match the device.
+- Samsung profiles use `release_prefix` under
+  `conf/cve-2026-98260/samsung/` and are only scanned in Samsung mode. The
+  prefix is matched at `-` boundaries.
 
 `UserService` extracts the confs, chooses the first match, and runs:
 
@@ -302,13 +305,15 @@ the automatic one — plus this device's kernel and page size and how many
 profiles are published.
 
 - **Choose profile** — pick the profile the exploit uses instead of letting
-  `uname -r` decide. The list is grouped into Dirty kernels, Samsung and Normal
-  (stock GKI plus imports), with each profile's device label, release banner,
-  page size and identity pin. The pinned profile is highlighted and every group
-  header carries a count; the automatic choice is tagged. A pin overrides the
-  mode and the device checks, so every profile is selectable: differences are
-  written to the debug log, and the binary still refuses a profile whose release
-  or page size cannot load.
+  `uname -r` decide. The list is grouped into Dirty kernels, Samsung and one
+  group per CVE (`cve-2026-98260` is the timer exploit, `cve-2026-145930` the
+  kTLS one), with each profile's device label, release banner, page size and
+  identity pin. The pinned profile is highlighted and every group header
+  carries a count; the automatic choice is tagged. A pin overrides the mode and
+  the device checks, so every profile is selectable: differences are written to
+  the debug log, and the binary still refuses a profile whose release or page
+  size cannot load. A profile for an exploit the installed binary was not built
+  with is listed with that warning and is never chosen automatically.
 - **Automatic** — clear the pin and return to matching on `uname -r`.
 - **Import profile** — add one `.conf` from storage for a kernel the app does
   not ship yet. The profile is validated against the fields the exploit
@@ -468,7 +473,7 @@ opportunistic.
 
 Samsung mode is selected automatically when `Build.MANUFACTURER` or
 `Build.BRAND` is `samsung`, and can be forced under **Settings -> Device mode**.
-It uses `conf/samsung/*.conf`, runs the unified `fake` chain (`--samsung`),
+It uses `conf/cve-2026-98260/samsung/*.conf`, runs the unified `fake` chain (`--samsung`),
 clears the child's DEFEX `creds_fast_hash` slot, moves the worker to
 `u:r:init:s0`, bind-mounts the downloaded KernelSU `ksud` over
 `/system/bin/logcat` (KDP-safe), and leaves SELinux to `ksud`'s own restore.

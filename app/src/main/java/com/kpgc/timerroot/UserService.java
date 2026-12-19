@@ -71,6 +71,21 @@ public class UserService extends IUserService.Stub {
     /** Profiles for "dirty" kernel builds need an extra identity check. */
     private static final String DIRTY_CONF_SUBDIR = "dirty";
     /**
+     * Profiles are grouped by the CVE they exploit: conf/&lt;exploit&gt;/...,
+     * where the directory name is the CVE id. One merged binary carries several
+     * exploits, so the directory - and the conf's own {@code exploit} key -
+     * decide which endgame runs for a kernel.
+     */
+    private static final String CONF_EXPLOIT_PREFIX = "cve-";
+    /**
+     * Tie-break between exploits that both match a kernel, most preferred
+     * first. The timer exploit comes first because it is the one with a proven
+     * endgame on the most builds; DirtyWrap still wins for any kernel that has
+     * no timer profile, and a pinned profile always wins over both.
+     */
+    private static final String[] EXPLOIT_PREFERENCE = {
+            ProfileRules.EXPLOIT_TIMER, ProfileRules.EXPLOIT_DIRTYWRAP };
+    /**
      * Profiles pushed by the app live here, next to the APK-published set.
      * install() wipes {@link #CONF_DIR} and republishes the assets, so this
      * directory must stay outside it to survive an app update; the app keeps
@@ -171,6 +186,11 @@ public class UserService extends IUserService.Stub {
     private volatile int binarySamsung = -1;
     /** Cached force-marker probe result: -1 unknown, 0 absent, 1 present. */
     private volatile int binaryForce = -1;
+    /**
+     * The CVEs the installed binary can run, read once from its
+     * "TIMER_EXPLOITS=" literal. Null until probed.
+     */
+    private volatile String binaryExploits;
     /**
      * Set by the app through {@link #setForceProfile(boolean)}: pass --force
      * so a profile mismatch is logged instead of refused. Only reaches the
@@ -512,6 +532,7 @@ public class UserService extends IUserService.Stub {
                 binaryProtocol = -1;
                 binarySamsung = -1;
                 binaryForce = -1;
+                binaryExploits = null;
                 binaryProbeError = false;
 
                 // Per-kernel profiles. Wipe the directory first: a stale
@@ -700,6 +721,7 @@ public class UserService extends IUserService.Stub {
             binaryProtocol = -1;
             binarySamsung = -1;
             binaryForce = -1;
+            binaryExploits = null;
             binaryProbeError = false;
             return "installed " + new File(BIN).length() + " bytes (uid="
                     + android.system.Os.getuid() + ")";
@@ -812,6 +834,7 @@ public class UserService extends IUserService.Stub {
             binaryProtocol = -1;
             binarySamsung = -1;
             binaryForce = -1;
+            binaryExploits = null;
             binaryProbeError = false;
             String sha = backupSha(backup);
             return "restored " + new File(BIN).length() + " bytes sha256 "
@@ -1106,6 +1129,70 @@ public class UserService extends IUserService.Stub {
         return binaryForce == 1;
     }
 
+    /**
+     * True when the installed binary carries the endgame for {@code exploit}
+     * (a CVE id). Read from the "TIMER_EXPLOITS=cve-a,cve-b" literal the
+     * binary embeds, so a timer-only build is never handed a DirtyWrap profile
+     * that it would have to interpret with the timer loader.
+     *
+     * A binary without the marker predates the multi-exploit layout, so the
+     * only endgame it can carry is the timer one. Treating that as the answer
+     * instead of "nothing" keeps an already-installed protocol-3 timer working
+     * with its own profiles, while still refusing it a DirtyWrap conf.
+     */
+    private boolean binaryHasExploit(String exploit) {
+        if (TextUtils.isEmpty(exploit)) {
+            /* A profile that names no exploit is a timer one by definition. */
+            return true;
+        }
+        if (binaryExploits == null) {
+            binaryExploits = readExploitList();
+        }
+        if (binaryExploits.isEmpty()) {
+            return ProfileRules.EXPLOIT_TIMER.equals(exploit);
+        }
+        for (String s : binaryExploits.split(",")) {
+            if (s.trim().equals(exploit)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The comma-separated exploit list an installed binary embeds. */
+    private String readExploitList() {
+        final String prefix = "TIMER_EXPLOITS=";
+        byte[] want = prefix.getBytes(StandardCharsets.US_ASCII);
+        StringBuilder found = new StringBuilder();
+        try (InputStream in = new FileInputStream(BIN)) {
+            byte[] buf = new byte[1 << 16];
+            int keep = want.length - 1;
+            int carry = 0;
+            int n;
+            while ((n = in.read(buf, carry, buf.length - carry)) > 0) {
+                int len = carry + n;
+                int at = indexOf(buf, len, want);
+                if (at >= 0) {
+                    int i = at + want.length;
+                    while (i < len) {
+                        char c = (char) (buf[i] & 0xff);
+                        if (!(c == '-' || Character.isLetterOrDigit(c))) {
+                            break;
+                        }
+                        found.append(c);
+                        i++;
+                    }
+                    break;
+                }
+                carry = Math.min(keep, len);
+                System.arraycopy(buf, len - carry, buf, 0, carry);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "exploit list probe failed: " + t);
+        }
+        return found.toString();
+    }
+
     /** Plain substring search over the first {@code len} bytes of a buffer. */
     private static int indexOf(byte[] hay, int len, byte[] needle) {
         int last = len - needle.length;
@@ -1173,12 +1260,23 @@ public class UserService extends IUserService.Stub {
             String problem = ProfileRules.pinnedProblem(conf.isFile());
             if (problem == null) {
                 Map<String, String> fields = readConfFields(conf);
-                boolean pinSamsung = ProfileRules.isSamsungProfile(fields);
-                // Compare against the stored mode, not the pin-derived one,
-                // or a pin can never disagree with itself.
-                logOverrideUse(conf, fields, release, pageSize,
-                        configuredSamsungMode());
-                return confArgFor(conf, pinSamsung);
+                /*
+                 * A pin cannot make the binary able to run an exploit it was
+                 * not built with, so such a pin is dropped like a missing file
+                 * rather than handed to a loader that would misread its keys.
+                 */
+                if (!binaryHasExploit(fields.get("exploit"))) {
+                    problem = "the installed timer has no "
+                            + fields.get("exploit") + " endgame";
+                }
+                if (problem == null) {
+                    boolean pinSamsung = ProfileRules.isSamsungProfile(fields);
+                    // Compare against the stored mode, not the pin-derived
+                    // one, or a pin can never disagree with itself.
+                    logOverrideUse(conf, fields, release, pageSize,
+                            configuredSamsungMode());
+                    return confArgFor(conf, pinSamsung);
+                }
             }
             Log.w(TAG, "ignoring profile override " + pinned + ": " + problem);
             /*
@@ -1215,14 +1313,15 @@ public class UserService extends IUserService.Stub {
      * picker's "automatic" entry, so the list can never disagree with what a
      * run actually uses.
      *
-     * The scan order is the rank order. In Samsung mode an identity-pinned
-     * profile beats the unpinned fallback, because several 6.1.162 Exynos
-     * models share a release prefix. In generic mode the top-level directory
-     * is tried before dirty/, so a generic profile wins over a dirty one that
-     * also matches; a dirty profile must match its identity pin, which is
-     * what {@link ProfileRules#matchRank} enforces.
+     * Every exploit owns a directory, conf/&lt;exploit&gt;/, and the scan walks
+     * them in name order; within one the scan order is the rank order. In
+     * Samsung mode an identity-pinned profile beats the unpinned fallback,
+     * because several 6.1.162 Exynos models share a release prefix. In generic
+     * mode the exploit root is tried before dirty/, so a generic profile wins
+     * over a dirty one that also matches; a dirty profile must match its
+     * identity pin, which is what {@link ProfileRules#matchRank} enforces.
      */
-    private static File findAutomatic(String release, long pageSize, boolean samsung) {
+    private File findAutomatic(String release, long pageSize, boolean samsung) {
         /*
          * The scan order is the preference order between differently ranked
          * matches: the directory a conf lives in is what makes it generic,
@@ -1233,28 +1332,77 @@ public class UserService extends IUserService.Stub {
                 : new String[][]{{"", "generic"}, {DIRTY_CONF_SUBDIR, "dirty"}};
         File best = null;
         int bestRank = Integer.MAX_VALUE;
-        for (String[] entry : dirs) {
-            File dir = entry[0].isEmpty()
-                    ? new File(CONF_DIR) : new File(CONF_DIR, entry[0]);
-            for (File f : listConfFiles(dir)) {
-                int rank = ProfileRules.matchRank(readConfFields(f), entry[1],
-                        release, pageSize, samsung, Build.MODEL,
-                        Build.VERSION.RELEASE, Build.VERSION.SDK_INT);
-                if (rank == ProfileRules.RANK_NONE) {
-                    continue;
-                }
-                /*
-                 * A lower rank wins; on a tie the first file in name order
-                 * wins, which is the order listConfFiles() returns and keeps
-                 * the choice stable across devices and reinstalls.
-                 */
-                if (rank < bestRank) {
-                    best = f;
-                    bestRank = rank;
+        for (File exploit : listExploitDirs()) {
+            /*
+             * A profile for an exploit the installed binary does not carry is
+             * not a candidate: the timer loader cannot run a DirtyWrap conf and
+             * would fail on the missing timer fields, so selecting one would
+             * turn a working build into a broken run.
+             */
+            if (!binaryHasExploit(exploit.getName())) {
+                continue;
+            }
+            for (String[] entry : dirs) {
+                File dir = entry[0].isEmpty()
+                        ? exploit : new File(exploit, entry[0]);
+                for (File f : listConfFiles(dir)) {
+                    int rank = ProfileRules.matchRank(readConfFields(f), entry[1],
+                            release, pageSize, samsung, Build.MODEL,
+                            Build.VERSION.RELEASE, Build.VERSION.SDK_INT);
+                    if (rank == ProfileRules.RANK_NONE) {
+                        continue;
+                    }
+                    /*
+                     * A lower rank wins; on a tie the first file in name order
+                     * wins, which is the order listConfFiles() returns and keeps
+                     * the choice stable across devices and reinstalls.
+                     */
+                    if (rank < bestRank) {
+                        best = f;
+                        bestRank = rank;
+                    }
                 }
             }
         }
         return best;
+    }
+
+    /**
+     * The published exploit directories, conf/&lt;exploit&gt;/, in preference
+     * order: the exploits named in {@link #EXPLOIT_PREFERENCE} first, then any
+     * other by name. A flat conf directly under CONF_DIR belongs to no exploit
+     * and is ignored by selection; only the per-CVE subtrees are scanned.
+     */
+    private static List<File> listExploitDirs() {
+        ArrayList<File> out = new ArrayList<>();
+        File[] children = new File(CONF_DIR).listFiles(File::isDirectory);
+        if (children == null) {
+            return out;
+        }
+        for (File dir : children) {
+            if (dir.getName().startsWith(CONF_EXPLOIT_PREFIX)) {
+                out.add(dir);
+            }
+        }
+        out.sort((a, b) -> {
+            int ra = exploitRank(a.getName());
+            int rb = exploitRank(b.getName());
+            if (ra != rb) {
+                return Integer.compare(ra, rb);
+            }
+            return a.getName().compareTo(b.getName());
+        });
+        return out;
+    }
+
+    /** Position in {@link #EXPLOIT_PREFERENCE}, or the end for an unknown one. */
+    private static int exploitRank(String name) {
+        for (int i = 0; i < EXPLOIT_PREFERENCE.length; i++) {
+            if (EXPLOIT_PREFERENCE[i].equals(name)) {
+                return i;
+            }
+        }
+        return EXPLOIT_PREFERENCE.length;
     }
 
     /**
@@ -1365,12 +1513,17 @@ public class UserService extends IUserService.Stub {
          */
         String automatic = automaticConf == null
                 ? null : relativeConfName(automaticConf);
-        File dir = new File(CONF_DIR);
-        addProfileJson(out, dir, "", "generic", automatic, release, pageSize);
-        addProfileJson(out, new File(dir, DIRTY_CONF_SUBDIR), DIRTY_CONF_SUBDIR + "/",
-                "dirty", automatic, release, pageSize);
-        addProfileJson(out, new File(dir, SAMSUNG_CONF_SUBDIR),
-                SAMSUNG_CONF_SUBDIR + "/", "samsung", automatic, release, pageSize);
+        for (File exploit : listExploitDirs()) {
+            String group = exploit.getName();
+            addProfileJson(out, exploit, group + "/", "generic",
+                    automatic, release, pageSize);
+            addProfileJson(out, new File(exploit, DIRTY_CONF_SUBDIR),
+                    group + "/" + DIRTY_CONF_SUBDIR + "/", "dirty",
+                    automatic, release, pageSize);
+            addProfileJson(out, new File(exploit, SAMSUNG_CONF_SUBDIR),
+                    group + "/" + SAMSUNG_CONF_SUBDIR + "/", "samsung",
+                    automatic, release, pageSize);
+        }
         addProfileJson(out, new File(PUSHED_CONF_DIR), pushedPrefix(),
                 "pushed", automatic, release, pageSize);
         try {
@@ -1396,9 +1549,9 @@ public class UserService extends IUserService.Stub {
      * from the run and two directories holding the same file name cannot both
      * be marked.
      */
-    private static void addProfileJson(JSONArray out, File dir, String prefix,
-                                       String kind, String automatic,
-                                       String runningRelease, long runningPageSize) {
+    private void addProfileJson(JSONArray out, File dir, String prefix,
+                                String kind, String automatic,
+                                String runningRelease, long runningPageSize) {
         for (File f : listConfFiles(dir)) {
             Map<String, String> fields = readConfFields(f);
             try {
@@ -1421,6 +1574,16 @@ public class UserService extends IUserService.Stub {
                         ? "" : fields.get("sdk_int"));
                 o.put("ksu_kmi", fields.get("ksu_kmi") == null
                         ? "" : fields.get("ksu_kmi"));
+                o.put("exploit", fields.get("exploit") == null
+                        ? "" : fields.get("exploit"));
+                /*
+                 * Whether the installed binary carries this exploit's endgame.
+                 * A profile can be listed (so the user sees it exists) but a
+                 * timer-only build cannot run a DirtyWrap one.
+                 */
+                String exploitKey = fields.get("exploit");
+                o.put("exploit_supported",
+                        binaryHasExploit(exploitKey));
                 o.put("label", confLabel(f));
                 /*
                  * Reported from the conf itself rather than inferred from the

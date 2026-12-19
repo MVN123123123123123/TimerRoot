@@ -34,6 +34,14 @@ final class KernelProfiles {
         final String androidRelease;
         final String sdkInt;
         final String ksuKmi;
+        /** The CVE the conf exploits, from its own `exploit` key. */
+        final String exploit;
+        /**
+         * True when the installed binary carries this exploit's endgame. A
+         * profile naming an exploit the binary was not built with can still be
+         * listed and pinned, but it cannot run.
+         */
+        final boolean exploitSupported;
         /** True when the conf declares samsung_mode, wherever it lives. */
         final boolean samsung;
         /** True when the service would pick this profile on its own. */
@@ -56,6 +64,8 @@ final class KernelProfiles {
             androidRelease = o.optString("android_release", "");
             sdkInt = o.optString("sdk_int", "");
             ksuKmi = o.optString("ksu_kmi", "");
+            exploit = o.optString("exploit", "");
+            exploitSupported = o.optBoolean("exploit_supported", true);
             samsung = o.optBoolean("samsung", false);
             automatic = o.optBoolean("automatic", false);
             matchesKernel = o.optBoolean("matches_kernel", true);

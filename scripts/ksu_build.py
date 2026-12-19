@@ -27,7 +27,8 @@ depend on the app channel.  See "KernelSU pair per build" in
 
 Inputs come from the workspace itself:
 
-  * `conf/samsung/*.conf` - the factory banner, the KMI and the model;
+  * `conf/cve-2026-98260/samsung/*.conf` - the factory banner, the KMI
+    and the model;
   * `timerroot-port/samsung/<device>/Image` - the factory kernel used for the
     symbol audit.  It is gitignored and 175 GB, so it only exists on a
     workstation; a banner whose Image is missing is skipped unless
@@ -58,7 +59,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CONF_DIR = ROOT / 'conf' / 'samsung'
+CONF_DIR = ROOT / 'conf' / 'cve-2026-98260' / 'samsung'
 PORT_DIR = ROOT / 'timerroot-port' / 'samsung'
 PATCH_DIR = ROOT / 'scripts' / 'patches'
 PATCH_FILE = PATCH_DIR / 'KernelSU-v3.2.5-samsung-kdp-rkp-defex.patch'
@@ -219,7 +220,7 @@ class Target:
 
 
 def collect_targets(include_unauditable: bool = False) -> list[Target]:
-    """Every conf/samsung profile with the factory Image that proves it.
+    """Every conf/cve-2026-98260/samsung profile with its factory Image.
 
     Profiles sharing one banner share one module: the KernelSU module depends
     on the kernel, not the model, so they collapse into one target.  A profile

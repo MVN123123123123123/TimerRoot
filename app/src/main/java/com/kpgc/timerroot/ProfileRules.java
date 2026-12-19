@@ -199,6 +199,16 @@ final class ProfileRules {
     };
 
     /**
+     * The CVE of the POSIX-timer exploit, whose confs the REQUIRED list
+     * describes. A profile for another exploit is validated against its own
+     * keys, because it shares none of the timer geometry.
+     */
+    static final String EXPLOIT_TIMER = "cve-2026-98260";
+
+    /** The CVE of the kTLS page-cache write (DirtyWrap). */
+    static final String EXPLOIT_DIRTYWRAP = "cve-2026-145930";
+
+    /**
      * Validates a profile the app is about to push, mirroring the checks the
      * binary performs at load time: conf_defaults(), then the conf, then the
      * "must be non-zero" list. Returns a human-readable problem, or null when
@@ -207,8 +217,17 @@ final class ProfileRules {
      * This runs before the file is staged, so a truncated paste or a conf for
      * the wrong kernel family is rejected with a message instead of failing
      * under a parked exploit.
+     *
+     * A conf names the CVE it exploits; anything other than the timer exploit
+     * is validated against that exploit's own required keys, so a DirtyWrap
+     * profile is not asked for timer_site and a timer profile is not asked for
+     * a tls module.
      */
     static String validate(Map<String, String> fields) {
+        String exploit = fields.get("exploit");
+        if (!isBlank(exploit) && !EXPLOIT_TIMER.equals(exploit)) {
+            return validateForExploit(exploit, fields);
+        }
         Map<String, String> f = withDefaults();
         f.putAll(fields);
         if (isBlank(fields.get("release")) && isBlank(fields.get("release_prefix"))) {
@@ -246,6 +265,40 @@ final class ProfileRules {
             }
         }
         return null;
+    }
+
+    /**
+     * The DirtyWrap keys a profile must carry. DirtyWrap takes no per-build
+     * addresses - the target ELF entry offset is parsed at runtime and the
+     * write is a page-cache write - so a profile only has to name the exploit,
+     * the kernel it belongs to and the tls module that kernel accepts.
+     */
+    private static final String[] DIRTYWRAP_REQUIRED = {
+            "exploit",
+            "release",
+            "ksu_kmi",
+            "tls_module",
+            "tls_vermagic",
+    };
+
+    /** Validates a non-timer profile against its own exploit's key list. */
+    private static String validateForExploit(String exploit, Map<String, String> fields) {
+        if (EXPLOIT_DIRTYWRAP.equals(exploit)) {
+            for (String key : DIRTYWRAP_REQUIRED) {
+                if (isBlank(fields.get(key))) {
+                    return "missing " + key;
+                }
+            }
+            if (!fields.get("tls_vermagic").startsWith(fields.get("release"))) {
+                return "tls_vermagic does not match the profile release";
+            }
+            long pageSize = parse(fields.get("page_size"));
+            if (pageSize <= 0 || (pageSize & (pageSize - 1)) != 0) {
+                return "page_size is not a power of two";
+            }
+            return null;
+        }
+        return "unknown exploit " + exploit;
     }
 
     /**

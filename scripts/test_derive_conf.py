@@ -96,14 +96,14 @@ class ArtifactTests(unittest.TestCase):
                 'page_size': 4096}
         self.assertEqual(
             dc.default_output(args, conf),
-            'conf/samsung/samsung-sm-s741b-'
+            'conf/cve-2026-98260/samsung/samsung-sm-s741b-'
             '6.6.127-android15-8-abogkiS741BXXS3AZK1-4k.conf')
 
 
 class OutputTests(unittest.TestCase):
     def test_samsung_conf_uses_prefix_and_endgame_fields(self):
         root = Path(__file__).resolve().parents[1]
-        profile = root / 'conf/unsupported/samsung-a15xzh-5.15.189.conf'
+        profile = root / 'conf/cve-2026-98260/unsupported/samsung-a15xzh-5.15.189.conf'
         conf = {}
         for line in profile.read_text().splitlines():
             line = line.split('#', 1)[0].strip()
@@ -206,7 +206,7 @@ class VivoVendorTests(unittest.TestCase):
 
     def test_vivo_conf_write_and_validation(self):
         root = Path(__file__).resolve().parents[1]
-        profile = root / 'conf/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf'
+        profile = root / 'conf/cve-2026-98260/6.6.127-android15-8-g3b723d0e8507-abogki558077879-4k.conf'
         conf = {}
         for line in profile.read_text().splitlines():
             line = line.split('#', 1)[0].strip()

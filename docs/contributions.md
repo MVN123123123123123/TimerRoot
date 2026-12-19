@@ -21,7 +21,8 @@ were re-derived here.
 | [SukiSU-Ultra/SukiSU-Ultra](https://github.com/SukiSU-Ultra/SukiSU-Ultra) | GPL-2.0 | Supported generic late-load manager. |
 | [rikumi/TimerRoot](https://github.com/rikumi/TimerRoot) | — | The HOCON conf-driven profile mechanism, runtime conf selection (release, page size and dirty-device identity checks), and the vendor profiles under `conf/` that were ported from it. |
 | [kpgc10kai/TimerRoot](https://github.com/kpgc10kai/TimerRoot) | — | Original repository this fork is based on. |
-| [jonrazta89/SamTimer](https://github.com/jonrazta89/SamTimer) | — | Samsung Galaxy S24 / S26 Ultra constants (DEFEX, KDP and ksud layout) used as the basis of `conf/samsung/samsung-s26u-6.1.162.conf`. |
+| [jonrazta89/SamTimer](https://github.com/jonrazta89/SamTimer) | — | Samsung Galaxy S24 / S26 Ultra constants (DEFEX, KDP and ksud layout) used as the basis of `conf/cve-2026-98260/samsung/samsung-s26u-6.1.162.conf`. |
+| DirtyWrap (CVE-2026-145930) | GPL-2.0 | The kTLS `sk_msg_clone()` page-cache write, the DWRoot stage 1 chain and its kernel modules in `p7a/dirtywrap/` (source under GPL-2.0; the prebuilt blobs keep their upstream licences). |
 
 The exploit lineage also includes **woshigenm** and the other public 98260
 ports that the upstream exploit was built from.

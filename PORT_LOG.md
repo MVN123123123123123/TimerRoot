@@ -511,7 +511,7 @@ string is a strict prefix of the 4K one, so the substring test matched the 4K
 The rest of the 17 series — `pudding`, `pandora`, `nezha`, `byron` — ship a
 different kernel (`…-abogki561813157`), which is byte-identical across all four
 (`sha256 ed9e27aa…`) and is already covered by the upstream profile
-`conf/6.12.69-android16-6-g43b5ab7e247d-abogki561813157-4k.conf`. Their
+`conf/cve-2026-98260/6.12.69-android16-6-g43b5ab7e247d-abogki561813157-4k.conf`. Their
 `boot.img`s were unpacked to confirm they match that payload, so no new profile
 was needed.
 
@@ -713,9 +713,9 @@ image has no vendor-size setup and keeps `0x1200`.
 
 ### samsung a15xzh — `5.15.189-android13-8-33641424` (Samsung mode)
 
-`conf/unsupported/samsung-a15xzh-5.15.189.conf`, for the Samsung Galaxy A15 5G
+`conf/cve-2026-98260/unsupported/samsung-a15xzh-5.15.189.conf`, for the Samsung Galaxy A15 5G
 (SM-A1560). This is the first 5.15 **Samsung** profile and the second profile
-under `conf/samsung/`.
+under `conf/cve-2026-98260/samsung/`.
 
 - **F1** `samsung/a15xzh/a15x:16/BP4A.251205.006/A1560ZHSAEZG1`, kernel
   `5.15.189-android13-8-33641424`. 4K pages (`CONFIG_ARM64_4K_PAGES`,
@@ -787,9 +787,9 @@ under `conf/samsung/`.
 
 ### samsung s26fe — `6.6.127-android15-8-abogkiS741BXXS3AZK1-4k` (Samsung mode)
 
-`conf/samsung/samsung-s26fe-6.6.127.conf`, for the Samsung Galaxy S26 FE
+`conf/cve-2026-98260/samsung/samsung-s26fe-6.6.127.conf`, for the Samsung Galaxy S26 FE
 (SM-S741B, Exynos, EUX firmware `S741BXXS3AZK1`, Android 17). This is the first
-6.6 Samsung profile and the third profile under `conf/samsung/`.
+6.6 Samsung profile and the third profile under `conf/cve-2026-98260/samsung/`.
 
 - **F1** banner `Linux version 6.6.127-android15-8-abogkiS741BXXS3AZK1-4k`
   (kleaf/clang 18, `#1 SMP PREEMPT Tue Nov  3 23:55:17 UTC 2026`), 4K pages
@@ -882,7 +882,7 @@ under `conf/samsung/`.
   shim.
 - **QEMU harness** (harness-only, outside this repo — `work/qemu/` in the
   port tree): `mass.py` now accepts Samsung profiles' full-banner
-  `release_prefix` and scans `conf/samsung/` alongside `conf/dirty/`; the
+  `release_prefix` and scans `conf/cve-2026-98260/samsung/` alongside `conf/cve-2026-98260/dirty/`; the
   initramfs `init` raises `net.core.{wmem,rmem}_max` to `1048576` because
   `SO_SNDBUF 16 MB` is otherwise clamped to the default 212 992 (~416 KB per
   socket), which starves plant 2. 16 MB sysctls fail (RAM exhaustion in the
@@ -893,9 +893,9 @@ under `conf/samsung/`.
 
 ### samsung s25edge — `6.6.127-android15-8-p87b1ce1-abogkiS937BXXUBDZJB-4k` (Samsung mode)
 
-`conf/samsung/samsung-s25edge-6.6.127.conf`, for the Samsung Galaxy S25 Edge
+`conf/cve-2026-98260/samsung/samsung-s25edge-6.6.127.conf`, for the Samsung Galaxy S25 Edge
 (SM-S937B, Snapdragon, EUX firmware `S937BXXUBDZJB`, Android 17, patch
-2026-10, 4K pages). This is the fourth profile under `conf/samsung/` and the
+2026-10, 4K pages). This is the fourth profile under `conf/cve-2026-98260/samsung/` and the
 first S25-series one. The S25 family (Edge / S25 / S25+ / S25 Ultra) ships the
 `p87b1ce1` 6.6.127 build, which is **not** the S741B S26 FE kernel: it shares
 the 6.6 cred/task layout, but every text address differs, so all values below
@@ -1011,7 +1011,7 @@ were re-derived from the SM-S937B factory `boot.img`.
 
 ### samsung s23 — `5.15.197-android13-8-34343818-abS911BXXUAGZIF` (Samsung mode)
 
-`conf/unsupported/samsung-s23-5.15.197.conf`, for the Samsung Galaxy S23 (SM-S911B,
+`conf/cve-2026-98260/unsupported/samsung-s23-5.15.197.conf`, for the Samsung Galaxy S23 (SM-S911B,
 Snapdragon 8 Gen 2, EUX firmware `S911BXXUAGZIF`, Android 17, patch 2026-10, 4K
 pages). This is the second 5.15 Samsung profile after `a15xzh` and the first
 S23-series one. The S23+ / S23 Ultra share the `34343818` build number but ship
@@ -1124,7 +1124,7 @@ hashes differ), so `release_prefix` pins the full banner including the
 
 ### samsung s23fe — `5.10.240-android12-9-33420454-abS711BXXSJGZI6` (Samsung mode)
 
-`conf/unsupported/samsung-s23fe-5.10.240.conf`, for the Samsung Galaxy S23 FE
+`conf/cve-2026-98260/unsupported/samsung-s23fe-5.10.240.conf`, for the Samsung Galaxy S23 FE
 (SM-S711B, Exynos 2200, EUX firmware `S711BXXSJGZI6`, Android 16, patch
 2026-10, 4K pages). This is the **first 5.10 profile** in the tree: every
 other profile is 5.15/6.x, and 5.10 has no `struct cred::ucounts`, so the
@@ -1392,7 +1392,7 @@ reports 0 errors for all 24 bundled profiles.
 
 ### samsung s24fe — `6.1.162-android14-11` (Samsung mode)
 
-`conf/samsung/samsung-s24fe-6.1.162.conf`, for the Samsung Galaxy S24 FE
+`conf/cve-2026-98260/samsung/samsung-s24fe-6.1.162.conf`, for the Samsung Galaxy S24 FE
 (SM-S721B, Exynos 2400e, EUX firmware `S721BXXUFEZJ6`, Android 17, patch
 2026-10, 4K pages). The factory artifacts are predownloaded in
 `timerroot-port/samsung/s24fe_sm-s721b_exynos/` (`boot.img`, `boot.img.lz4`,
@@ -1542,7 +1542,7 @@ Extraction workspace:
 `timerroot-port/work/xi2/` (`extract.sh` → `*-boot/kernel.raw`,
 `*-vmlinux.elf`, `*-btf.bin`, `*-vb/`, per-device `*.sha256`; `publish.sh`
 mirrors each device into `work/xi/<dev>-boot/` + `<dev>-vb/` so `mass.py`
-and `validate_conf.py` find it). Confs are `conf/<release>.conf`, one per
+and `validate_conf.py` find it). Confs are `conf/cve-2026-98260/<release>.conf`, one per
 banner; a shared banner covers every device that ships that byte-identical
 Image.
 
@@ -2192,7 +2192,7 @@ to `b05a46ff…`: re-run a profile before citing it against a release built from
 
 ### Unsupported profiles moved out of `conf/` (2026-11-28)
 
-The seven config-blocked profiles were moved to `conf/unsupported/` so they
+The seven config-blocked profiles were moved to `conf/cve-2026-98260/unsupported/` so they
 cannot be mistaken for working ones:
 
 - a default `mass.py` sweep now finds 43 profiles instead of 50 (the flag
@@ -2200,7 +2200,7 @@ cannot be mistaken for working ones:
 - `app/build.gradle` excludes the directory from `syncConfAssets` and
   `scripts/build.ps1` deletes it after the asset copy, so the APK no longer
   ships a profile that fails at plant 6;
-- `conf/unsupported/README.md` states the mechanism, the seven devices, and
+- `conf/cve-2026-98260/unsupported/README.md` states the mechanism, the seven devices, and
   how to run one deliberately;
 - `mkinitramfs.sh` still copies them into the QEMU initramfs, because a
   deliberate `--include-unsupported` run needs the conf inside the guest.
@@ -2699,7 +2699,7 @@ Different kernel binary from the existing OS3.0.307.0.WOCCNXM port
 - **F6** `selinux_blob_sizes{cred=24,...}` is the only cred-blob contributor
   in ordered LSM init for this build (`capability, selinux, bpf, integrity`;
   bpf lbs_cred 0, landlock absent) -> `selinux_blob_off 0x0`. Conf
-  `conf/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` passes
+  `conf/cve-2026-98260/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` passes
   `validate_conf.py` (slab `0x2000` obj `0x108`: worst node `0x1f68`
   cred_end `0x2038` spills/retry path, same class as OS3; `alloc_req_off
   0x10` matches BTF).
@@ -2901,9 +2901,9 @@ below) rather than cited from the `kunzite` run.
 
 | build | Image SHA-256 | identical payload | conf | vendor task size |
 |---|---|---|---|---|
-| `OS3.0.303.0.WOLMIXM` | `81181e8321e655acbce601faff94ab1610f9b825869a56a1c0e5bfcf9db1126c` | `kunzite` | `conf/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | absent → `task_alloc_bytes 0x12c0` |
-| `OS3.0.304.0.WOLMIXM` | `81181e8321e655acbce601faff94ab1610f9b825869a56a1c0e5bfcf9db1126c` | `kunzite` | `conf/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | absent → `task_alloc_bytes 0x12c0` |
-| `OS4.0.4.0.XOLCNXM` | `1073400e04a4cf94871b40a230b42af0078ff3f07aa6a52bff0469f0c127195b` | `dada` OS4 | `conf/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` | `512` → `task_alloc_bytes 0x14c0` |
+| `OS3.0.303.0.WOLMIXM` | `81181e8321e655acbce601faff94ab1610f9b825869a56a1c0e5bfcf9db1126c` | `kunzite` | `conf/cve-2026-98260/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | absent → `task_alloc_bytes 0x12c0` |
+| `OS3.0.304.0.WOLMIXM` | `81181e8321e655acbce601faff94ab1610f9b825869a56a1c0e5bfcf9db1126c` | `kunzite` | `conf/cve-2026-98260/6.6.118-android15-8-ge56cf6b09cca-ab15511674-4k.conf` | absent → `task_alloc_bytes 0x12c0` |
+| `OS4.0.4.0.XOLCNXM` | `1073400e04a4cf94871b40a230b42af0078ff3f07aa6a52bff0469f0c127195b` | `dada` OS4 | `conf/cve-2026-98260/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf` | `512` → `task_alloc_bytes 0x14c0` |
 
 All are `6.6.118-…-4k`. The vendor-size check is the point of this entry:
 the onyx builds share a kernel series but not the
@@ -3037,7 +3037,7 @@ constant below was nevertheless derived independently from this `Image`
   `# CONFIG_SECURITY_SMACK is not set`, `# CONFIG_SECURITY_TOMOYO is not set`
   and `# CONFIG_SECURITY_APPARMOR is not set`, so **selinux is the first
   cred-blob contributor** -> `selinux_blob_off = 0x0`.
-  `conf/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` passes
+  `conf/cve-2026-98260/6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k.conf` passes
   `validate_conf.py` with 0 errors (`do_timer_create` bl ->
   `0xffffffc080195d48`, `copy_process` low21 `0xab93c`, 6/6 symbols,
   `alloc_req_off 0x10`). The worst-case node spills into the designed retry
@@ -3463,7 +3463,7 @@ in-image initialiser reads `enforcing=1`. `panic_on_warn` reads `0` and
 
 ### F6 — profile
 
-`conf/6.12.58-android16-6-g09eda8c8505a-ab15950084-4k.conf` is the profile.
+`conf/cve-2026-98260/6.12.58-android16-6-g09eda8c8505a-ab15950084-4k.conf` is the profile.
 `--selfcheck` reports 0 failures in QEMU against the real Image, and reports the
 worst case honestly: last object `node 0x1f78`, cred end `0x2048` against a
 `0x2000` slab, so it spills on the final object and `run_plant` retries. That is
@@ -3531,7 +3531,7 @@ set already matched an existing profile exactly.
 
 Each profile is named for its banner and lists every device that ships the
 byte-identical Image, so one conf covers a whole group where the payload
-really is shared. `conf/6.1.157-…-g2de7246565ac-mi.conf` (the previous `zorn`
+really is shared. `conf/cve-2026-98260/6.1.157-…-g2de7246565ac-mi.conf` (the previous `zorn`
 profile) stays: that is a different kernel, not a rename.
 
 ### F1 — the bug is present in all ten
@@ -3776,7 +3776,7 @@ sets the Pixel-class `784`. Re-derive with the real `vendor_boot` if one
 turns up. F12–F16 need hardware, and no device is named to test on.
 
 A regression sweep over every profile in `conf/` (excluding
-`conf/unsupported/`) came back with 149 profiles, of which this host could
+`conf/cve-2026-98260/unsupported/`) came back with 149 profiles, of which this host could
 boot 74: **55 pass every gate** — 54 of the 66 generic profiles plus one
 `samsung-*` row. The 19 `samsung-*` profiles that boot all stop at
 `slabinfo=BOOT-FAIL`, and 12 generic plus 63 `samsung-*` profiles report
@@ -3917,7 +3917,7 @@ reconstruction reports each address, and only `release`, `timer_site` and
 
 ### F6 — profile
 
-`conf/6.1.157-android14-11-gc7dd3fa941b3-ab15371444.conf`. `--selfcheck` in
+`conf/cve-2026-98260/6.1.157-android14-11-gc7dd3fa941b3-ab15371444.conf`. `--selfcheck` in
 QEMU against the factory `Image`: 0 failures, worst case `node 0x1f68`,
 cred end `0x2030` against a `0x2000` slab, so the last object spills and
 `run_plant` retries — the same shape as every other 4K/order-1 profile.
@@ -4024,8 +4024,8 @@ First 6.1.176 build in the tree. Factory zip
 `https://dl.google.com/developers/android/daifuku/images/factory/husky_beta-dp21.261120.006-factory-0ac4da69.zip`;
 `boot.img`, `kernel_16k`, `vendor_boot.img`, `init_boot.img` and `dtbo.img`
 pulled by HTTP range, `boot.img`'s LZ4 kernel unwrapped to `Image`. Two
-profiles: `conf/6.1.176-android14-11-g8bc4db3e2da0-ab16799669.conf` (4K) and
-`conf/6.1.176-android14-11-g8bc4db3e2da0-ab16799669-16k.conf` (16K).
+profiles: `conf/cve-2026-98260/6.1.176-android14-11-g8bc4db3e2da0-ab16799669.conf` (4K) and
+`conf/cve-2026-98260/6.1.176-android14-11-g8bc4db3e2da0-ab16799669-16k.conf` (16K).
 
 - **F1** `begin_new_exec` at `0xffffffc0083a7f88` (4K) / `0xffffc000083a7d38`
   (16K): `exec_mmap` (+0x3a8) → `posix_cpu_timers_exit` (+0x3e8) →

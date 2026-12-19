@@ -19,8 +19,13 @@ particular kernel build lives in one small text file under `conf/`, called a
 **profile**:
 
 ```
-conf/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf
+conf/cve-2026-98260/6.6.118-android15-8-g0908354dac1b-ab16143355-4k.conf
 ```
+
+The directory names the CVE the profile exploits. `conf/cve-2026-98260/` holds
+the POSIX CPU timer profiles this document is about; `conf/cve-2026-145930/`
+holds the kTLS (DirtyWrap) ones. Every profile carries an `exploit = "…"` key so
+the merged binary knows which endgame to run.
 
 The app picks the profile at runtime by comparing `uname -r`, plus the page
 size when two builds share a release string. If nothing matches, it refuses to
@@ -50,7 +55,7 @@ the disassembly anyway.
 | kallsyms | The kernel's own symbol list; `nm vmlinux` reads it. |
 | BTF | Debug type information in the kernel. It gives `sizeof(struct cred)` and field offsets. |
 | slab / cache | The kernel's fixed-size object allocator. The exploit reuses one freed slab page, so object size and page order matter. |
-| profile / conf | The HOCON file in `conf/` holding every number for one build. |
+| profile / conf | The HOCON file under `conf/cve-2026-98260/<exploit>/` holding every number for one build. |
 | gate | One check in the porting procedure (F1–F16). A gate only passes when it was actually run and logged. |
 
 ---
@@ -83,7 +88,7 @@ downloading them whole, and keep the extracted images outside the repository.
 | 0 | Identify the build, page size and vulnerability | F1 |
 | 1 | Extract the factory `vmlinux`, BTF and config | F2 |
 | 2 | Derive the addresses, sizes and offsets | F3–F5 |
-| 3 | Write `conf/<release>.conf` | F6 |
+| 3 | Write `conf/cve-2026-98260/<release>.conf` | F6 |
 | 4 | Validate it without touching a kernel | F6 |
 | 5 | Prove it in QEMU against the factory Image | F7–F11, F14 |
 | 6 | Prove it on the device | F12–F16 |
@@ -146,15 +151,16 @@ adb shell getconf PAGESIZE
 ### When one banner hides two kernels
 
 Two devices can report the same `uname -r` and need different constants. The
-app's profile ranking decides how to ship them: a top-level `conf/*.conf` is an
-exact match, a `conf/dirty/*.conf` is a fallback scanned later. While a generic
+app's profile ranking decides how to ship them: a top-level profile in the
+exploit directory is an exact match, a `conf/cve-2026-98260/dirty/*.conf` is a
+fallback scanned later. While a generic
 top-level profile for that banner exists, a pinned dirty profile for the same
 banner can never win automatically — it is only reachable by a manual pick.
 
 There are two cases, and they are not equally dangerous:
 
 - **Addresses differ.** Ship *no* generic profile for that banner. Put every
-  variant in `conf/dirty/<banner>-<model>.conf`, pinned by `device_model`,
+  variant in `conf/cve-2026-98260/dirty/<banner>-<model>.conf`, pinned by `device_model`,
   `android_release` and `sdk_int`. A device whose pin misses gets no automatic
   profile and the user picks manually — that is the safe failure.
 - **Only `task_alloc_bytes` differs.** That value is a match key in the task
@@ -195,8 +201,8 @@ which case you have.
 on every derive, including `--inspect`; it refuses to write a conf when the
 dequeue comes first. When `exec_mmap` is inlined, it uses
 `membarrier_exec_mmap` (called right after `tsk->mm = mm`) as the new-mm
-marker. Such a build goes to `conf/unsupported/` with cause B, not into
-`conf/`.
+marker. Such a build goes to `conf/cve-2026-98260/unsupported/` with cause B, not
+into the exploit directory.
 
 Log the banner, fingerprint, page size, call sequence and `check_exec_order()`
 verdict.
@@ -252,10 +258,10 @@ ever land. It is `default y` when `CONFIG_POSIX_TIMERS` and
 
 If both keys are absent, **stop**: F7–F10 can pass, but F11 never will. The
 fired timer is expired inline in tick/IRQ context, so the exit path never
-dequeues the stale node. Put the profile in `conf/unsupported/` and call it
+dequeues the stale node. Put the profile in `conf/cve-2026-98260/unsupported/` and call it
 *unsupported by configuration*. Do not retry the plant or bisect the binary.
 The factory kernels already known this way (the 5.10/5.15 Redmi builds and
-several Samsung ones) are listed in `conf/unsupported/README.md`.
+several Samsung ones) are listed in `conf/cve-2026-98260/unsupported/README.md`.
 
 **Pass `derive_conf.py` the `vendor_boot.img`, not an extracted directory.**
 `android_arch_task_struct_size` (which sets the `task_struct` vendor extension)
@@ -508,7 +514,7 @@ scripts/derive_conf.py \
   --vendor-boot vendor_boot.img \
   --slab-order 1 \
   --device "OPPO Reno 16F" \
-  --output conf/<banner>.conf
+  --output conf/cve-2026-98260/<banner>.conf
 ```
 
 For Samsung, pass `--samsung` and the exact device identity. The script emits
@@ -659,8 +665,8 @@ Run these on the host or with a manually built binary — they never access the
 kernel:
 
 ```sh
-timer --conf conf/<release>.conf target
-timer --conf conf/<release>.conf selfcheck
+timer --conf conf/cve-2026-98260/<release>.conf target
+timer --conf conf/cve-2026-98260/<release>.conf selfcheck
 ```
 
 `target` must print the expected `kernel=`, `profile=` and `timer_site=`.
@@ -870,27 +876,25 @@ adb push timer /data/local/tmp/timer
 adb shell chmod 755 /data/local/tmp/timer
 ```
 
-For a byte-identical match with the CI asset, use NDK 29 and
-`aarch64-linux-android21-clang`, and add the two debug-path flags so the DWARF
-paths match the runner:
+For a byte-identical match with the CI asset, use NDK 29 through
+`scripts/build-timer.sh` and pass the two debug-path flags so the DWARF paths
+match the runner:
 
 ```sh
 NDK=/opt/android-sdk/ndk/29.0.14206865
-CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang
-
-"$CC" -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -g -static -pthread \
+NDK=$NDK scripts/build-timer.sh -o timer \
   -fdebug-compilation-dir=/home/runner/work/chillets-laboratory/chillets-laboratory \
-  -fdebug-prefix-map=$NDK=/usr/local/lib/android/sdk/ndk/29.0.14206865 \
-  -o timer p7a/timer_p7a.c
+  -fdebug-prefix-map=$NDK=/usr/local/lib/android/sdk/ndk/29.0.14206865
 ```
 
 A host build (`aarch64-linux-gnu-gcc -static -O2 -pthread p7a/timer_p7a.c`) is
-fine for checking the C code on the host, but it is not the binary to run on
-Android.
+fine for checking the timer C code on the host, but it is not the binary to run
+on Android.
 
 The app accepts only binaries carrying `TIMER_PROTOCOL=3`
-(`TIMER_SAMSUNG=1` for Samsung-capable builds) and always passes
-`--conf <profile> --protocol 3`.
+(`TIMER_SAMSUNG=1` for Samsung-capable builds, and a `TIMER_EXPLOITS=` list)
+and always passes `--conf <profile> --protocol 3`. `--list-exploits` prints
+that list.
 
 The shell service can keep an older binary across an APK update. The beta
 channel force-refreshes the rolling asset; if a fix appears not to take effect,
@@ -930,9 +934,50 @@ manager goes in that array and in the `PKGS` list of `write_ksu_script()`.
 
 ---
 
+## DirtyWrap profiles in brief
+
+`conf/cve-2026-145930/` holds the kTLS profiles (CVE-2026-145930, the
+`sk_msg_clone()` page-cache write). That exploit carries no per-build
+addresses, so a profile is much shorter than a timer one and has no BTF or
+disassembly step:
+
+```
+exploit   = "cve-2026-145930"
+release   = "<uname -r>"
+ksu_kmi   = "android15-6.6"          # or android16-6.12
+page_size = 4096
+tls_module   = "tls"
+tls_vermagic = "<vermagic from tls.ko>"
+tls_size     = <bytes>
+tls_sha256   = "<sha256 of tls.ko>"
+```
+
+What actually gates a port is `CONFIG_TLS`: the target must accept
+`setsockopt(TCP_ULP, "tls")`, and the `tls.ko` that gets `insmod`ed has to be
+the `system_dlkm` copy built for that exact banner (the kernel checks
+`vermagic` even on a signed module, hence the pin). Extract `system_dlkm` from
+the factory OTA for the build; a targeted module from a sibling build with the
+same banner works only when its `vermagic` line is byte-identical.
+
+There is nothing else to derive, so validation is: `insmod tls.ko` returns 0
+and the merged binary's own `setup` mode prints `payload=1028 changed=960` as
+uid 2000 in QEMU on that banner:
+
+```sh
+insmod tls.ko
+timer --conf conf/cve-2026-145930/<release>.conf setup
+```
+
+Stage 1 (netd re-exec, root shell, SELinux, KernelSU) has no analogue in the
+timer gates and only runs on a device with an Android userspace. The merged
+binary does not embed a `ksud`: it copies the app-staged pair from
+`/data/local/tmp/w/ksud`, else the installed manager's own
+`lib/arm64*/libksud.so`. With neither, KernelSU is skipped - not fatal, SELinux
+is still made permissive.
+
 ## Samsung profiles in brief
 
-Samsung profiles live in `conf/samsung/` and need a few extra fields:
+Samsung profiles live in `conf/cve-2026-98260/samsung/` and need a few extra fields:
 
 - `release_prefix` must be the **full banner** — sibling builds share the
   numeric release but differ in the firmware suffix and every address;
@@ -1089,7 +1134,7 @@ different, or the profile's call site belongs to another image.
 ## Definition of done
 
 - [ ] F1–F16 logged in `PORT_LOG.md` (F12+ may be pending with a device plan).
-- [ ] Profile in `conf/`; validator 0 errors; `--selfcheck` 0 failures; wrong
+- [ ] Profile in `conf/cve-2026-98260/`; validator 0 errors; `--selfcheck` 0 failures; wrong
       banner refused; `tools/selftest/run.sh` passes.
 - [ ] QEMU F7–F11 green against the factory Image, for each page size that
       exists, run as uid 2000 with `resuid=0/0/2000` + `ROOT_SHELL_OK`.
